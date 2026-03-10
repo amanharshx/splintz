@@ -37,7 +37,7 @@ const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
 const userModes = new Map<number, "ai" | "regular">();
 
 function getUserMode(userId: number): "ai" | "regular" {
-  return userModes.get(userId) ?? (isAiEnabled ? "ai" : "regular");
+  return userModes.get(userId) ?? "regular";
 }
 
 bot.catch((err) => {
