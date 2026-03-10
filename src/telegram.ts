@@ -253,12 +253,12 @@ async function handleRegularMode(
     return void (await ctx.reply(await shuffle(false), { parse_mode: "Markdown" }));
   }
 
-  if (lower === "loop" || lower === "loop all" || lower === "repeat" || lower === "repeat all") {
-    return void (await ctx.reply(await repeat("context"), { parse_mode: "Markdown" }));
-  }
-
-  if (lower === "loop one" || lower === "loop this" || lower === "repeat one" || lower === "repeat this") {
-    return void (await ctx.reply(await repeat("track"), { parse_mode: "Markdown" }));
+  if (lower === "loop" || lower === "repeat") {
+    // Cycle: off → repeat all → repeat one → off (like Spotify's button)
+    const state = await getPlayerState();
+    const current = state?.repeat ?? "off";
+    const next = current === "off" ? "context" : current === "context" ? "track" : "off";
+    return void (await ctx.reply(await repeat(next), { parse_mode: "Markdown" }));
   }
 
   if (lower === "loop off" || lower === "repeat off") {
