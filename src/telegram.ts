@@ -9,11 +9,14 @@ import {
   pause,
   resume,
   skip,
+  previous,
   nowPlaying,
   getQueue,
   recentlyPlayed,
   shuffle,
   repeat,
+  getPlayerState,
+  type PlayerState,
 } from "./spotify";
 import { isAiEnabled, chat } from "./ai";
 import { pendingAuth } from "./state";
@@ -76,6 +79,99 @@ bot.command("login", (ctx) => {
   return ctx.reply("🎵 Tap the button below to connect your Spotify account:", {
     reply_markup: keyboard,
   });
+});
+
+// ── Interactive player ──────────────────────────────────────────────────
+
+function buildPlayerText(state: PlayerState): string {
+  return (
+    `🎧 *${state.trackName}*\n` +
+    `🎤 ${state.artists}\n` +
+    `💿 ${state.album} (${state.year})\n` +
+    `⏱ ${state.progress} / ${state.duration}`
+  );
+}
+
+function buildPlayerKeyboard(state: PlayerState): InlineKeyboard {
+  const shuffleLabel = state.shuffle ? "🔀 ✓" : "🔀";
+  const playPause = state.isPlaying ? "⏸" : "▶️";
+  const repeatLabels = { off: "🔁", track: "🔂 ✓", context: "🔁 ✓" };
+  const repeatLabel = repeatLabels[state.repeat];
+
+  return new InlineKeyboard()
+    .text("⏮", "player:prev")
+    .text(playPause, "player:playpause")
+    .text("⏭", "player:next")
+    .text(shuffleLabel, "player:shuffle")
+    .text(repeatLabel, "player:repeat");
+}
+
+async function sendPlayer(ctx: any): Promise<void> {
+  const state = await getPlayerState();
+  if (!state) {
+    await ctx.reply("🔇 Nothing is playing right now.");
+    return;
+  }
+  await ctx.reply(buildPlayerText(state), {
+    parse_mode: "Markdown",
+    reply_markup: buildPlayerKeyboard(state),
+  });
+}
+
+async function updatePlayer(ctx: any): Promise<void> {
+  // Small delay for Spotify state to update
+  await new Promise((r) => setTimeout(r, 400));
+  const state = await getPlayerState();
+  if (!state) return;
+  try {
+    await ctx.editMessageText(buildPlayerText(state), {
+      parse_mode: "Markdown",
+      reply_markup: buildPlayerKeyboard(state),
+    });
+  } catch {}
+}
+
+// Handle player button presses
+bot.callbackQuery("player:prev", async (ctx) => {
+  await previous();
+  await ctx.answerCallbackQuery("⏮");
+  await updatePlayer(ctx);
+});
+
+bot.callbackQuery("player:playpause", async (ctx) => {
+  const state = await getPlayerState();
+  if (state?.isPlaying) {
+    await pause();
+    await ctx.answerCallbackQuery("⏸ Paused");
+  } else {
+    await resume();
+    await ctx.answerCallbackQuery("▶️ Playing");
+  }
+  await updatePlayer(ctx);
+});
+
+bot.callbackQuery("player:next", async (ctx) => {
+  await skip();
+  await ctx.answerCallbackQuery("⏭");
+  await updatePlayer(ctx);
+});
+
+bot.callbackQuery("player:shuffle", async (ctx) => {
+  const state = await getPlayerState();
+  const newState = !state?.shuffle;
+  await shuffle(newState);
+  await ctx.answerCallbackQuery(newState ? "🔀 Shuffle on" : "🔀 Shuffle off");
+  await updatePlayer(ctx);
+});
+
+bot.callbackQuery("player:repeat", async (ctx) => {
+  const state = await getPlayerState();
+  // Cycle: off → context → track → off
+  const next = state?.repeat === "off" ? "context" : state?.repeat === "context" ? "track" : "off";
+  await repeat(next);
+  const labels = { off: "🔁 Loop off", context: "🔁 Loop all", track: "🔂 Loop one" };
+  await ctx.answerCallbackQuery(labels[next]);
+  await updatePlayer(ctx);
 });
 
 // ── Per-user queue tracking ─────────────────────────────────────────────
@@ -187,11 +283,12 @@ async function handleRegularMode(
     lower === "what song" ||
     lower === "whats the song" ||
     lower === "current song" ||
+    lower === "player" ||
     lower.startsWith("whats the current") ||
     lower.startsWith("what is playing") ||
     lower.startsWith("which song")
   ) {
-    return void (await ctx.reply(await nowPlaying(), { parse_mode: "Markdown" }));
+    return void (await sendPlayer(ctx));
   }
 
   if (
@@ -245,14 +342,26 @@ async function handleRegularMode(
   const ALBUM_PATTERNS = /\b(movie|film|album|soundtrack|ost)\b/i;
   if (ALBUM_PATTERNS.test(query)) {
     const albumQuery = query.replace(ALBUM_PATTERNS, "").replace(ARTIST_SUFFIXES, "").trim();
-    return void (await ctx.reply(await playAlbum(albumQuery), { parse_mode: "Markdown" }));
+    const result = await playAlbum(albumQuery);
+    if (result.startsWith("😕") || result.startsWith("📱")) {
+      return void (await ctx.reply(result));
+    }
+    await ctx.reply(result, { parse_mode: "Markdown" });
+    await new Promise((r) => setTimeout(r, 500));
+    return void (await sendPlayer(ctx));
   }
 
   // Check if it's an artist request
   const artistMatch = query.match(ARTIST_SUFFIXES);
   if (artistMatch) {
     const artistName = query.replace(ARTIST_SUFFIXES, "").trim();
-    return void (await ctx.reply(await playArtist(artistName), { parse_mode: "Markdown" }));
+    const result = await playArtist(artistName);
+    if (result.startsWith("😕") || result.startsWith("📱")) {
+      return void (await ctx.reply(result));
+    }
+    await ctx.reply(result, { parse_mode: "Markdown" });
+    await new Promise((r) => setTimeout(r, 500));
+    return void (await sendPlayer(ctx));
   }
 
   // ── Search and play ──
@@ -340,17 +449,8 @@ async function handleRegularMode(
     return void (await ctx.reply(`📱 ${result}`));
   }
 
-  const best = topTracks[0]!;
-  const queueCount = topTracks.length - 1;
-  const queueNote =
-    queueCount > 0
-      ? `\n\n📋 ${queueCount} more queued — say "next" to skip, "queue" to see all`
-      : "";
-
-  await ctx.reply(
-    `🎵 Now playing: *${best.name}*\n🎤 ${best.artist}${queueNote}`,
-    { parse_mode: "Markdown" }
-  );
+  // Show interactive player
+  await sendPlayer(ctx);
 }
 
 // ── Main handler ────────────────────────────────────────────────────────

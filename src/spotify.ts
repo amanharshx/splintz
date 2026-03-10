@@ -159,6 +159,45 @@ export async function repeat(mode: "off" | "track" | "context"): Promise<string>
   return `🔁 Loop: *${labels[mode]}*`;
 }
 
+export async function previous(): Promise<void> {
+  await spotify.skipToPrevious();
+}
+
+export interface PlayerState {
+  isPlaying: boolean;
+  trackName: string;
+  artists: string;
+  album: string;
+  year: string;
+  progress: string;
+  duration: string;
+  url: string;
+  shuffle: boolean;
+  repeat: "off" | "track" | "context";
+}
+
+export async function getPlayerState(): Promise<PlayerState | null> {
+  try {
+    const data = await spotify.getMyCurrentPlaybackState();
+    if (!data.body || !data.body.item || data.body.item.type !== "track") return null;
+    const t = data.body.item;
+    return {
+      isPlaying: data.body.is_playing,
+      trackName: t.name,
+      artists: t.artists.map((a) => a.name).join(", "),
+      album: t.album.name,
+      year: t.album.release_date?.slice(0, 4) ?? "",
+      progress: formatDuration(data.body.progress_ms ?? 0),
+      duration: formatDuration(t.duration_ms),
+      url: t.external_urls.spotify,
+      shuffle: data.body.shuffle_state,
+      repeat: data.body.repeat_state as "off" | "track" | "context",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function skip(): Promise<string> {
   await spotify.skipToNext();
   await new Promise((r) => setTimeout(r, 500));
