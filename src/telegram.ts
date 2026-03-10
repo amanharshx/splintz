@@ -4,10 +4,14 @@ import {
   isAuthenticated,
   nowPlaying,
   pause,
+  playArtist,
   playTrack,
   resume,
   skip,
 } from "./spotify";
+
+// Patterns that signal "play this artist's music" rather than a specific song
+const ARTIST_SUFFIXES = /\s+(songs?|music|tracks?|hits|playlist|mix|top\s*hits)$/i;
 
 const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
 
@@ -42,10 +46,20 @@ bot.on("message:text", async (ctx) => {
   const text = raw.toLowerCase();
 
   try {
-    // Play a song — use raw text to preserve original casing for search
+    // Play command
     const playMatch = raw.match(/^play\s+(.+)$/i);
     if (playMatch?.[1]) {
-      const reply = await playTrack(playMatch[1]);
+      const query = playMatch[1];
+
+      // Check if user wants an artist's music ("play calvin harris songs")
+      const artistMatch = query.match(ARTIST_SUFFIXES);
+      if (artistMatch) {
+        const artistName = query.replace(ARTIST_SUFFIXES, "").trim();
+        const reply = await playArtist(artistName);
+        return ctx.reply(reply);
+      }
+
+      const reply = await playTrack(query);
       return ctx.reply(reply);
     }
 
