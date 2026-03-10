@@ -180,7 +180,16 @@ async function handleRegularMode(
     lower === "now playing" ||
     lower === "what's playing" ||
     lower === "whats playing" ||
-    lower === "np"
+    lower === "np" ||
+    lower === "info" ||
+    lower === "song name" ||
+    lower === "song" ||
+    lower === "what song" ||
+    lower === "whats the song" ||
+    lower === "current song" ||
+    lower.startsWith("whats the current") ||
+    lower.startsWith("what is playing") ||
+    lower.startsWith("which song")
   ) {
     return void (await ctx.reply(await nowPlaying(), { parse_mode: "Markdown" }));
   }
