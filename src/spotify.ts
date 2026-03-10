@@ -172,13 +172,34 @@ export async function skip(): Promise<string> {
   return "⏭ Skipped!";
 }
 
+function formatDuration(ms: number): string {
+  const mins = Math.floor(ms / 60000);
+  const secs = Math.floor((ms % 60000) / 1000);
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
 export async function nowPlaying(): Promise<string> {
   const data = await spotify.getMyCurrentPlayingTrack();
   if (!data.body.item || data.body.item.type !== "track") {
     return "🔇 Nothing is playing right now.";
   }
   const t = data.body.item;
-  return `🎧 Now playing: *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
+  const artists = t.artists.map((a) => a.name).join(", ");
+  const album = t.album.name;
+  const year = t.album.release_date?.slice(0, 4) ?? "";
+  const progress = formatDuration(data.body.progress_ms ?? 0);
+  const duration = formatDuration(t.duration_ms);
+  const url = t.external_urls.spotify;
+
+  const lines = [
+    `🎧 *${t.name}*`,
+    `🎤 ${artists}`,
+    `💿 ${album} (${year})`,
+    `⏱ ${progress} / ${duration}`,
+    `🔗 [Open in Spotify](${url})`,
+  ];
+
+  return lines.join("\n");
 }
 
 /**
