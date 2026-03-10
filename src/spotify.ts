@@ -248,9 +248,35 @@ export async function nowPlaying(): Promise<string> {
   return lines.join("\n");
 }
 
-/**
- * Get the current queue from Spotify (custom API call — not in the library).
- */
+export async function getLyrics(): Promise<string> {
+  const data = await spotify.getMyCurrentPlayingTrack();
+  if (!data.body.item || data.body.item.type !== "track") {
+    return "🔇 Nothing is playing right now.";
+  }
+  const t = data.body.item;
+  const artist = t.artists[0]?.name ?? "";
+  const track = t.name;
+
+  try {
+    const params = new URLSearchParams({ artist_name: artist, track_name: track });
+    const res = await fetch(`https://lrclib.net/api/get?${params}`);
+    if (!res.ok) return `📝 No lyrics found for *${track}* by ${artist}`;
+
+    const json = (await res.json()) as { plainLyrics?: string; syncedLyrics?: string };
+    const lyrics = json.plainLyrics;
+    if (!lyrics) return `📝 No lyrics found for *${track}* by ${artist}`;
+
+    // Telegram message limit is 4096 chars
+    const header = `📝 *${track}*\n🎤 ${artist}\n\n`;
+    const maxLyrics = 4096 - header.length - 10;
+    const trimmed = lyrics.length > maxLyrics ? lyrics.slice(0, maxLyrics) + "…" : lyrics;
+
+    return `${header}${trimmed}`;
+  } catch {
+    return `📝 Couldn't fetch lyrics for *${track}*`;
+  }
+}
+
 /**
  * Get recently played tracks from Spotify.
  */

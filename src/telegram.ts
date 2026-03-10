@@ -13,6 +13,7 @@ import {
   nowPlaying,
   getQueue,
   recentlyPlayed,
+  getLyrics,
   shuffle,
   repeat,
   getPlayerState,
@@ -64,6 +65,7 @@ const HELP_TEXT =
   "  `hide` — hide the player panel\n" +
   "  `now playing` / `np` — what's playing\n" +
   "  `queue` — see upcoming tracks\n" +
+  "  `lyrics` — show lyrics for current song\n" +
   "  `recently played` / `history` — last 10 tracks\n\n" +
   "*Other:*\n" +
   "  /login — connect Spotify\n" +
@@ -324,6 +326,10 @@ async function handleRegularMode(
     lower === "history"
   ) {
     return void (await ctx.reply(await recentlyPlayed()));
+  }
+
+  if (lower === "lyrics" || lower === "words" || lower === "show lyrics") {
+    return void (await ctx.reply(await getLyrics(), { parse_mode: "Markdown" }));
   }
 
   // ── Play command ──
