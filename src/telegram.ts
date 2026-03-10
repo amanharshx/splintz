@@ -5,10 +5,13 @@ import {
   searchTracks,
   playTracks,
   playArtist,
+  playAlbum,
   pause,
   resume,
   skip,
   nowPlaying,
+  getQueue,
+  recentlyPlayed,
 } from "./spotify";
 import { isAiEnabled, chat } from "./ai";
 import { pendingAuth } from "./state";
@@ -22,32 +25,29 @@ bot.catch((err) => {
 
 bot.command("start", (ctx) => {
   const aiNote = isAiEnabled
-    ? "I'm powered by AI — just tell me what you want to hear in plain english."
-    : "Here's what I can do:\n" +
-      '  "play Shape of You"\n' +
-      '  "play coldplay songs"\n' +
-      '  "pause" / "resume"\n' +
-      '  "next" / "skip"\n' +
-      '  "now playing"\n' +
-      '  "queue"';
+    ? "I'm powered by AI — just tell me what you want to hear in plain english! 💬"
+    : "Here's what I can do:\n\n" +
+      '🎵  "play Shape of You"\n' +
+      '🎤  "play coldplay songs"\n' +
+      '⏸  "pause" / "resume"\n' +
+      '⏭  "next" / "skip"\n' +
+      '🎧  "now playing"\n' +
+      '📋  "queue"';
 
   return ctx.reply(
-    `Hey! I'm Splinter — your music assistant.\n\n${aiNote}\n\nUse /login to connect your Spotify account first.`
+    `Hey! 👋 I'm Splinter — your music assistant.\n\n${aiNote}\n\n🔗 Use /login to connect your Spotify account first.`
   );
 });
 
 bot.command("login", (ctx) => {
-  // Generate unique state to link OAuth back to this chat
   const state = crypto.randomUUID();
   pendingAuth.set(state, ctx.chat.id);
-
-  // Auto-expire after 5 minutes
   setTimeout(() => pendingAuth.delete(state), 5 * 60 * 1000);
 
   const url = getAuthUrl(state);
-  const keyboard = new InlineKeyboard().url("Connect Spotify", url);
+  const keyboard = new InlineKeyboard().url("🔗 Connect Spotify", url);
 
-  return ctx.reply("Tap the button below to connect your Spotify account:", {
+  return ctx.reply("🎵 Tap the button below to connect your Spotify account:", {
     reply_markup: keyboard,
   });
 });
@@ -125,7 +125,7 @@ async function handleRegularMode(
     if (queue && queue.currentIndex < queue.tracks.length - 1) {
       queue.currentIndex++;
     }
-    return void (await ctx.reply(await skip()));
+    return void (await ctx.reply(await skip(), { parse_mode: "Markdown" }));
   }
 
   // ── Info commands ──
@@ -136,7 +136,7 @@ async function handleRegularMode(
     lower === "whats playing" ||
     lower === "np"
   ) {
-    return void (await ctx.reply(await nowPlaying()));
+    return void (await ctx.reply(await nowPlaying(), { parse_mode: "Markdown" }));
   }
 
   if (
@@ -147,15 +147,15 @@ async function handleRegularMode(
     lower === "whats next" ||
     lower === "up next"
   ) {
-    const queue = userQueues.get(userId);
-    if (!queue || queue.tracks.length === 0) {
-      return void (await ctx.reply("No queue right now. Say \"play\" something to start!"));
-    }
-    const lines = queue.tracks.map((t, i) => {
-      const prefix = i === queue.currentIndex ? ">" : " ";
-      return `${prefix} ${i + 1}. ${t.name} — ${t.artist}`;
-    });
-    return void (await ctx.reply(`Queue:\n${lines.join("\n")}`));
+    return void (await ctx.reply(await getQueue()));
+  }
+
+  if (
+    lower === "recently played" ||
+    lower === "recent" ||
+    lower === "history"
+  ) {
+    return void (await ctx.reply(await recentlyPlayed()));
   }
 
   // ── Play command ──
@@ -164,10 +164,10 @@ async function handleRegularMode(
   if (!playMatch) {
     return void (
       await ctx.reply(
-        "I didn't quite get that. Try:\n" +
-          '  "play Shape of You"\n' +
-          '  "play coldplay songs"\n' +
-          '  "pause" / "next" / "queue"'
+        "🤔 I didn't quite get that. Try:\n\n" +
+          '🎵  "play Shape of You"\n' +
+          '🎤  "play coldplay songs"\n' +
+          '⏸  "pause" / ⏭ "next" / 📋 "queue"'
       )
     );
   }
@@ -178,19 +178,26 @@ async function handleRegularMode(
   if (VAGUE_QUERIES.test(query.trim())) {
     return void (
       await ctx.reply(
-        "What do you want to hear? Try:\n" +
-          '  "play taylor swift songs"\n' +
-          '  "play something by drake"\n' +
-          '  "play 90s rock"'
+        "🤷 What do you want to hear? Try:\n\n" +
+          '🎤  "play taylor swift songs"\n' +
+          '🎵  "play something by drake"\n' +
+          '🕺  "play 90s rock"'
       )
     );
+  }
+
+  // Check if it's a movie/album/soundtrack request (before artist check)
+  const ALBUM_PATTERNS = /\b(movie|film|album|soundtrack|ost)\b/i;
+  if (ALBUM_PATTERNS.test(query)) {
+    const albumQuery = query.replace(ALBUM_PATTERNS, "").replace(ARTIST_SUFFIXES, "").trim();
+    return void (await ctx.reply(await playAlbum(albumQuery), { parse_mode: "Markdown" }));
   }
 
   // Check if it's an artist request
   const artistMatch = query.match(ARTIST_SUFFIXES);
   if (artistMatch) {
     const artistName = query.replace(ARTIST_SUFFIXES, "").trim();
-    return void (await ctx.reply(await playArtist(artistName)));
+    return void (await ctx.reply(await playArtist(artistName), { parse_mode: "Markdown" }));
   }
 
   // ── Search and play ──
@@ -227,17 +234,30 @@ async function handleRegularMode(
   }
 
   if (allTracks.length === 0) {
-    return void (await ctx.reply(`Couldn't find anything for "${query}"`));
+    return void (
+      await ctx.reply(`😕 Couldn't find anything for "${query}"`)
+    );
   }
 
   const scored = allTracks
     .map((t) => ({ ...t, score: scoreTrack(t, queryWords) }))
     .sort((a, b) => b.score - a.score);
 
-  // Only keep tracks that score at least 60% of the best result — drops unrelated junk
-  const bestScore = scored[0]?.score ?? 0;
+  // Dedupe by track name + artist (same song can appear with different IDs)
+  const seenNames = new Set<string>();
+  const deduped = scored.filter((t) => {
+    const key = `${t.name.toLowerCase()}::${t.artist.toLowerCase()}`;
+    if (seenNames.has(key)) return false;
+    seenNames.add(key);
+    return true;
+  });
+
+  // Only keep tracks that score at least 60% of the best result
+  const bestScore = deduped[0]?.score ?? 0;
   const threshold = bestScore * 0.6;
-  const topTracks = scored.filter((t) => t.score >= threshold).slice(0, 10);
+  const topTracks = deduped
+    .filter((t) => t.score >= threshold)
+    .slice(0, 10);
   const uris = topTracks.map((t) => t.uri);
 
   console.log(
@@ -262,12 +282,19 @@ async function handleRegularMode(
 
   const result = await playTracks(uris);
   if (result.startsWith("No Spotify")) {
-    return void (await ctx.reply(result));
+    return void (await ctx.reply(`📱 ${result}`));
   }
 
   const best = topTracks[0]!;
+  const queueCount = topTracks.length - 1;
+  const queueNote =
+    queueCount > 0
+      ? `\n\n📋 ${queueCount} more queued — say "next" to skip, "queue" to see all`
+      : "";
+
   await ctx.reply(
-    `Now playing: ${best.name} by ${best.artist}\n(${topTracks.length - 1} more queued — say "next" to skip, "queue" to see all)`
+    `🎵 Now playing: *${best.name}*\n🎤 ${best.artist}${queueNote}`,
+    { parse_mode: "Markdown" }
   );
 }
 
@@ -275,7 +302,7 @@ async function handleRegularMode(
 
 bot.on("message:text", async (ctx) => {
   if (!isAuthenticated()) {
-    return ctx.reply("Connect your Spotify first! Use /login");
+    return ctx.reply("🔗 Connect your Spotify first! Use /login");
   }
 
   const userId = ctx.from.id;
@@ -290,7 +317,7 @@ bot.on("message:text", async (ctx) => {
     }
   } catch (err) {
     console.error("Error:", err);
-    return ctx.reply("Something went wrong, try again?");
+    return ctx.reply("😅 Something went wrong, try again?");
   }
 });
 

@@ -81,9 +81,21 @@ export async function searchTracks(
 export async function playTracks(uris: string[]): Promise<string> {
   const deviceId = await getDevice();
   if (!deviceId) return "No Spotify device found. Open Spotify on your phone or computer first.";
-  // Disable shuffle so tracks play in the order we chose (best match first)
-  await spotify.setShuffle(false, { device_id: deviceId });
-  await spotify.play({ uris, device_id: deviceId });
+
+  // Start playback with the first track specified via offset
+  await spotify.play({
+    uris,
+    offset: { position: 0 },
+    device_id: deviceId,
+  });
+
+  // Disable shuffle AFTER playback starts (needs active session)
+  try {
+    await spotify.setShuffle(false, { device_id: deviceId });
+  } catch (err) {
+    console.error("Failed to disable shuffle:", err);
+  }
+
   return "Playing.";
 }
 
@@ -93,58 +105,122 @@ export async function playTracks(uris: string[]): Promise<string> {
 export async function playArtist(artistQuery: string): Promise<string> {
   const r = await spotify.searchArtists(artistQuery, { limit: 5 });
   const artists = r.body.artists?.items ?? [];
-  if (artists.length === 0) return `Couldn't find artist "${artistQuery}"`;
+  if (artists.length === 0) return `😕 Couldn't find artist "${artistQuery}"`;
 
   const artist = artists.reduce((best, a) => (a.popularity > best.popularity ? a : best));
   const deviceId = await getDevice();
-  if (!deviceId) return "No Spotify device found. Open Spotify on your phone or computer first.";
+  if (!deviceId) return "📱 No Spotify device found. Open Spotify on your phone or computer first.";
 
   await spotify.setShuffle(true, { device_id: deviceId });
   await spotify.play({ context_uri: artist.uri, device_id: deviceId });
-  return `Now playing: ${artist.name} (shuffled)`;
+  return `🔀 Now playing: *${artist.name}* (shuffled)`;
 }
 
 /**
- * Pause playback.
+ * Search for an album/soundtrack and play it.
  */
+export async function playAlbum(query: string): Promise<string> {
+  const r = await spotify.searchAlbums(query, { limit: 5 });
+  const albums = r.body.albums?.items ?? [];
+  if (albums.length === 0) return `😕 Couldn't find album "${query}"`;
+
+  // Pick the most popular / best match
+  const album = albums[0]!;
+  const deviceId = await getDevice();
+  if (!deviceId) return "📱 No Spotify device found. Open Spotify on your phone or computer first.";
+
+  await spotify.setShuffle(false, { device_id: deviceId });
+  await spotify.play({ context_uri: album.uri, device_id: deviceId });
+  return `💿 Now playing: *${album.name}* by ${album.artists.map((a) => a.name).join(", ")}`;
+}
+
 export async function pause(): Promise<string> {
   await spotify.pause();
-  return "Paused.";
+  return "⏸ Paused.";
 }
 
-/**
- * Resume playback.
- */
 export async function resume(): Promise<string> {
   await spotify.play();
-  return "Resumed.";
+  return "▶️ Resumed!";
 }
 
-/**
- * Skip to next track.
- */
 export async function skip(): Promise<string> {
   await spotify.skipToNext();
-  // Small delay for Spotify to update, then show what's playing
   await new Promise((r) => setTimeout(r, 500));
   try {
     const data = await spotify.getMyCurrentPlayingTrack();
     if (data.body.item && data.body.item.type === "track") {
       const t = data.body.item;
-      return `Skipped. Now playing: ${t.name} by ${t.artists.map((a) => a.name).join(", ")}`;
+      return `⏭ *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
     }
   } catch {}
-  return "Skipped to next track.";
+  return "⏭ Skipped!";
 }
 
-/**
- * Get currently playing track info.
- */
 export async function nowPlaying(): Promise<string> {
   const data = await spotify.getMyCurrentPlayingTrack();
   if (!data.body.item || data.body.item.type !== "track") {
-    return "Nothing is playing right now.";
+    return "🔇 Nothing is playing right now.";
   }
   const t = data.body.item;
-  return `Currently playing: ${t.name} by ${t.artists.map((a) => a.name).join(", ")}`;
+  return `🎧 Now playing: *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
+}
+
+/**
+ * Get the current queue from Spotify (custom API call — not in the library).
+ */
+/**
+ * Get recently played tracks from Spotify.
+ */
+export async function recentlyPlayed(): Promise<string> {
+  const data = await spotify.getMyRecentlyPlayedTracks({ limit: 10 });
+  const tracks = data.body.items;
+  if (tracks.length === 0) return "🕐 No recently played tracks.";
+
+  const lines = tracks.map((item, i) => {
+    const t = item.track;
+    return `${i + 1}. ${t.name} — ${t.artists.map((a) => a.name).join(", ")}`;
+  });
+  return `🕐 Recently played:\n\n${lines.join("\n")}`;
+}
+
+export async function getQueue(): Promise<string> {
+  const token = spotify.getAccessToken();
+  if (!token) return "🔗 Not connected to Spotify.";
+
+  const res = await fetch("https://api.spotify.com/v1/me/player/queue", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!res.ok) return "😕 Couldn't fetch queue.";
+
+  const data = (await res.json()) as {
+    currently_playing: { name: string; artists: { name: string }[]; type: string } | null;
+    queue: { name: string; artists: { name: string }[]; type: string }[];
+  };
+
+  if (!data.currently_playing) {
+    return '📋 Queue is empty. Say "play" something to start! 🎵';
+  }
+
+  const lines: string[] = [];
+
+  // Currently playing
+  if (data.currently_playing.type === "track") {
+    const c = data.currently_playing;
+    lines.push(`▶️ ${c.name} — ${c.artists.map((a) => a.name).join(", ")}`);
+  }
+
+  // Up next
+  const upcoming = data.queue.filter((t) => t.type === "track").slice(0, 9);
+  for (let i = 0; i < upcoming.length; i++) {
+    const t = upcoming[i]!;
+    lines.push(`${i + 1}. ${t.name} — ${t.artists.map((a) => a.name).join(", ")}`);
+  }
+
+  if (lines.length === 0) {
+    return '📋 Queue is empty. Say "play" something to start! 🎵';
+  }
+
+  return `📋 Queue:\n\n${lines.join("\n")}`;
 }

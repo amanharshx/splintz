@@ -25,7 +25,7 @@ app.get("/callback", async (c) => {
       pendingAuth.delete(state);
       await botApi.sendMessage(
         chatId,
-        'Spotify connected! You\'re all set. Try saying "play Shape of You" or "play coldplay songs"'
+        '✅ Spotify connected! You\'re all set.\n\n🎵 Try saying "play Shape of You" or "play coldplay songs"'
       );
     }
 
