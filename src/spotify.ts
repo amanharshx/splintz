@@ -171,7 +171,10 @@ export interface PlayerState {
   year: string;
   progress: string;
   duration: string;
+  progressMs: number;
+  durationMs: number;
   url: string;
+  albumArtUrl: string | null;
   shuffle: boolean;
   repeat: "off" | "track" | "context";
 }
@@ -181,15 +184,19 @@ export async function getPlayerState(): Promise<PlayerState | null> {
     const data = await spotify.getMyCurrentPlaybackState();
     if (!data.body || !data.body.item || data.body.item.type !== "track") return null;
     const t = data.body.item;
+    const progressMs = data.body.progress_ms ?? 0;
     return {
       isPlaying: data.body.is_playing,
       trackName: t.name,
       artists: t.artists.map((a) => a.name).join(", "),
       album: t.album.name,
       year: t.album.release_date?.slice(0, 4) ?? "",
-      progress: formatDuration(data.body.progress_ms ?? 0),
+      progress: formatDuration(progressMs),
       duration: formatDuration(t.duration_ms),
+      progressMs,
+      durationMs: t.duration_ms,
       url: t.external_urls.spotify,
+      albumArtUrl: t.album.images[0]?.url ?? null,
       shuffle: data.body.shuffle_state,
       repeat: data.body.repeat_state as "off" | "track" | "context",
     };

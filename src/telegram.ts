@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard } from "grammy";
+import { Bot, InlineKeyboard, InputFile } from "grammy";
 import {
   getAuthUrl,
   isAuthenticated,
@@ -18,6 +18,7 @@ import {
   getPlayerState,
   type PlayerState,
 } from "./spotify";
+import { renderPlayerImage } from "./player-image";
 import { isAiEnabled, chat } from "./ai";
 import { pendingAuth } from "./state";
 import crypto from "crypto";
@@ -81,16 +82,7 @@ bot.command("login", (ctx) => {
   });
 });
 
-// ── Interactive player ──────────────────────────────────────────────────
-
-function buildPlayerText(state: PlayerState): string {
-  return (
-    `🎧 *${state.trackName}*\n` +
-    `🎤 ${state.artists}\n` +
-    `💿 ${state.album} (${state.year})\n` +
-    `⏱ ${state.progress} / ${state.duration}`
-  );
-}
+// ── Interactive player (image-based) ────────────────────────────────────
 
 function buildPlayerKeyboard(state: PlayerState): InlineKeyboard {
   const shuffleLabel = state.shuffle ? "🔀 ✓" : "🔀";
@@ -112,23 +104,44 @@ async function sendPlayer(ctx: any): Promise<void> {
     await ctx.reply("🔇 Nothing is playing right now.");
     return;
   }
-  await ctx.reply(buildPlayerText(state), {
-    parse_mode: "Markdown",
-    reply_markup: buildPlayerKeyboard(state),
-  });
+
+  try {
+    const imageBuffer = await renderPlayerImage(state);
+    await ctx.replyWithPhoto(new InputFile(imageBuffer, "player.png"), {
+      reply_markup: buildPlayerKeyboard(state),
+    });
+  } catch (err) {
+    console.error("Failed to render player image:", err);
+    // Fallback to text
+    await ctx.reply(
+      `🎧 *${state.trackName}*\n🎤 ${state.artists}\n💿 ${state.album} (${state.year})\n⏱ ${state.progress} / ${state.duration}`,
+      { parse_mode: "Markdown", reply_markup: buildPlayerKeyboard(state) }
+    );
+  }
 }
 
 async function updatePlayer(ctx: any): Promise<void> {
-  // Small delay for Spotify state to update
   await new Promise((r) => setTimeout(r, 400));
   const state = await getPlayerState();
   if (!state) return;
+
   try {
-    await ctx.editMessageText(buildPlayerText(state), {
-      parse_mode: "Markdown",
+    const imageBuffer = await renderPlayerImage(state);
+    const media = {
+      type: "photo" as const,
+      media: new InputFile(imageBuffer, "player.png"),
+    };
+    await ctx.editMessageMedia(media, {
       reply_markup: buildPlayerKeyboard(state),
     });
-  } catch {}
+  } catch (err) {
+    // If media edit fails, just update the keyboard
+    try {
+      await ctx.editMessageReplyMarkup({
+        reply_markup: buildPlayerKeyboard(state),
+      });
+    } catch {}
+  }
 }
 
 // Handle player button presses
@@ -166,7 +179,6 @@ bot.callbackQuery("player:shuffle", async (ctx) => {
 
 bot.callbackQuery("player:repeat", async (ctx) => {
   const state = await getPlayerState();
-  // Cycle: off → context → track → off
   const next = state?.repeat === "off" ? "context" : state?.repeat === "context" ? "track" : "off";
   await repeat(next);
   const labels = { off: "🔁 Loop off", context: "🔁 Loop all", track: "🔂 Loop one" };
@@ -346,7 +358,6 @@ async function handleRegularMode(
     if (result.startsWith("😕") || result.startsWith("📱")) {
       return void (await ctx.reply(result));
     }
-    await ctx.reply(result, { parse_mode: "Markdown" });
     await new Promise((r) => setTimeout(r, 500));
     return void (await sendPlayer(ctx));
   }
@@ -359,7 +370,6 @@ async function handleRegularMode(
     if (result.startsWith("😕") || result.startsWith("📱")) {
       return void (await ctx.reply(result));
     }
-    await ctx.reply(result, { parse_mode: "Markdown" });
     await new Promise((r) => setTimeout(r, 500));
     return void (await sendPlayer(ctx));
   }
@@ -449,7 +459,8 @@ async function handleRegularMode(
     return void (await ctx.reply(`📱 ${result}`));
   }
 
-  // Show interactive player
+  // Show interactive player with image
+  await new Promise((r) => setTimeout(r, 300));
   await sendPlayer(ctx);
 }
 
