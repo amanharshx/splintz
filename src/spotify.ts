@@ -238,7 +238,7 @@ export async function nowPlaying(): Promise<string> {
   const url = t.external_urls.spotify;
 
   const lines = [
-    `🎧 *${t.name}*`,
+    `🎧 Song: *${t.name}*`,
     `🎤 Artist: ${artists}`,
     `💿 Album: ${album} (${year})`,
     `⏱ Progress: ${progress} / ${duration}`,
