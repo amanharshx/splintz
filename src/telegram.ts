@@ -283,6 +283,12 @@ async function handleRegularMode(
 
   // ── Info commands ──
 
+  // Show/open player panel
+  if (lower === "player" || lower === "show player" || lower === "open player") {
+    return void (await sendPlayer(ctx));
+  }
+
+  // Track info (detailed)
   if (
     lower === "now playing" ||
     lower === "what's playing" ||
@@ -294,12 +300,11 @@ async function handleRegularMode(
     lower === "what song" ||
     lower === "whats the song" ||
     lower === "current song" ||
-    lower === "player" ||
     lower.startsWith("whats the current") ||
     lower.startsWith("what is playing") ||
     lower.startsWith("which song")
   ) {
-    return void (await sendPlayer(ctx));
+    return void (await ctx.reply(await nowPlaying(), { parse_mode: "Markdown" }));
   }
 
   if (
