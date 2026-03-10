@@ -155,8 +155,8 @@ export async function repeat(mode: "off" | "track" | "context"): Promise<string>
   const deviceId = await getDevice();
   if (!deviceId) return "📱 No Spotify device found.";
   await spotify.setRepeat(mode, { device_id: deviceId });
-  const labels = { off: "off", track: "repeat track 🔂", context: "repeat all 🔁" };
-  return `🔁 Repeat: *${labels[mode]}*`;
+  const labels = { off: "off", track: "loop this track 🔂", context: "loop all 🔁" };
+  return `🔁 Loop: *${labels[mode]}*`;
 }
 
 export async function skip(): Promise<string> {

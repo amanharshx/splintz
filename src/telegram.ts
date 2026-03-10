@@ -52,7 +52,7 @@ const HELP_TEXT =
   "  `resume` / `play` — resume playback\n" +
   "  `next` / `skip` — skip to next track\n" +
   "  `shuffle on` / `shuffle off` — toggle shuffle\n" +
-  "  `repeat` / `repeat one` / `repeat off`\n\n" +
+  "  `loop` / `loop one` / `loop off`\n\n" +
   "*Info:*\n" +
   "  `now playing` / `np` — what's playing\n" +
   "  `queue` — see upcoming tracks\n" +
@@ -146,15 +146,15 @@ async function handleRegularMode(
     return void (await ctx.reply(await shuffle(false), { parse_mode: "Markdown" }));
   }
 
-  if (lower === "repeat" || lower === "repeat all") {
+  if (lower === "loop" || lower === "loop all" || lower === "repeat" || lower === "repeat all") {
     return void (await ctx.reply(await repeat("context"), { parse_mode: "Markdown" }));
   }
 
-  if (lower === "repeat one" || lower === "repeat track" || lower === "repeat this") {
+  if (lower === "loop one" || lower === "loop this" || lower === "repeat one" || lower === "repeat this") {
     return void (await ctx.reply(await repeat("track"), { parse_mode: "Markdown" }));
   }
 
-  if (lower === "repeat off") {
+  if (lower === "loop off" || lower === "repeat off") {
     return void (await ctx.reply(await repeat("off"), { parse_mode: "Markdown" }));
   }
 
