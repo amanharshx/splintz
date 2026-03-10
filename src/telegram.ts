@@ -39,6 +39,28 @@ bot.command("start", (ctx) => {
   );
 });
 
+const HELP_TEXT =
+  "🎵 *Splinter — Commands*\n\n" +
+  "*Play music:*\n" +
+  '  `play Shape of You` — play a song\n' +
+  '  `play coldplay songs` — shuffle an artist\n' +
+  '  `play bodyguard movie songs` — play a soundtrack\n\n' +
+  "*Controls:*\n" +
+  "  `pause` / `stop` — pause playback\n" +
+  "  `resume` / `play` — resume playback\n" +
+  "  `next` / `skip` — skip to next track\n\n" +
+  "*Info:*\n" +
+  "  `now playing` / `np` — what's playing\n" +
+  "  `queue` — see upcoming tracks\n" +
+  "  `recently played` / `history` — last 10 tracks\n\n" +
+  "*Other:*\n" +
+  "  /login — connect Spotify\n" +
+  "  /help — show this message";
+
+bot.command("help", (ctx) =>
+  ctx.reply(HELP_TEXT, { parse_mode: "Markdown" })
+);
+
 bot.command("login", (ctx) => {
   const state = crypto.randomUUID();
   pendingAuth.set(state, ctx.chat.id);
