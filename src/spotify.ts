@@ -239,9 +239,9 @@ export async function nowPlaying(): Promise<string> {
 
   const lines = [
     `🎧 *${t.name}*`,
-    `🎤 ${artists}`,
-    `💿 ${album} (${year})`,
-    `⏱ ${progress} / ${duration}`,
+    `🎤 Artist: ${artists}`,
+    `💿 Album: ${album} (${year})`,
+    `⏱ Progress: ${progress} / ${duration}`,
     `🔗 [Open in Spotify](${url})`,
   ];
 
