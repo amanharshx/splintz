@@ -12,6 +12,8 @@ import {
   nowPlaying,
   getQueue,
   recentlyPlayed,
+  shuffle,
+  repeat,
 } from "./spotify";
 import { isAiEnabled, chat } from "./ai";
 import { pendingAuth } from "./state";
@@ -48,7 +50,9 @@ const HELP_TEXT =
   "*Controls:*\n" +
   "  `pause` / `stop` — pause playback\n" +
   "  `resume` / `play` — resume playback\n" +
-  "  `next` / `skip` — skip to next track\n\n" +
+  "  `next` / `skip` — skip to next track\n" +
+  "  `shuffle on` / `shuffle off` — toggle shuffle\n" +
+  "  `repeat` / `repeat one` / `repeat off`\n\n" +
   "*Info:*\n" +
   "  `now playing` / `np` — what's playing\n" +
   "  `queue` — see upcoming tracks\n" +
@@ -133,6 +137,26 @@ async function handleRegularMode(
   const lower = text.toLowerCase().trim();
 
   // ── Playback controls ──
+
+  if (lower === "shuffle on" || lower === "shuffle") {
+    return void (await ctx.reply(await shuffle(true), { parse_mode: "Markdown" }));
+  }
+
+  if (lower === "shuffle off") {
+    return void (await ctx.reply(await shuffle(false), { parse_mode: "Markdown" }));
+  }
+
+  if (lower === "repeat" || lower === "repeat all") {
+    return void (await ctx.reply(await repeat("context"), { parse_mode: "Markdown" }));
+  }
+
+  if (lower === "repeat one" || lower === "repeat track" || lower === "repeat this") {
+    return void (await ctx.reply(await repeat("track"), { parse_mode: "Markdown" }));
+  }
+
+  if (lower === "repeat off") {
+    return void (await ctx.reply(await repeat("off"), { parse_mode: "Markdown" }));
+  }
 
   if (lower === "pause" || lower === "stop") {
     return void (await ctx.reply(await pause()));

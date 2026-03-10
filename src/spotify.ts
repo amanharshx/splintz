@@ -144,6 +144,21 @@ export async function resume(): Promise<string> {
   return "▶️ Resumed!";
 }
 
+export async function shuffle(on: boolean): Promise<string> {
+  const deviceId = await getDevice();
+  if (!deviceId) return "📱 No Spotify device found.";
+  await spotify.setShuffle(on, { device_id: deviceId });
+  return on ? "🔀 Shuffle is *on*" : "➡️ Shuffle is *off*";
+}
+
+export async function repeat(mode: "off" | "track" | "context"): Promise<string> {
+  const deviceId = await getDevice();
+  if (!deviceId) return "📱 No Spotify device found.";
+  await spotify.setRepeat(mode, { device_id: deviceId });
+  const labels = { off: "off", track: "repeat track 🔂", context: "repeat all 🔁" };
+  return `🔁 Repeat: *${labels[mode]}*`;
+}
+
 export async function skip(): Promise<string> {
   await spotify.skipToNext();
   await new Promise((r) => setTimeout(r, 500));
