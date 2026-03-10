@@ -1,8 +1,9 @@
 {
-  "name": "splitnz",
+  "name": "splintz",
+  "description": "Telegram bot that controls your Spotify",
   "module": "index.ts",
   "type": "module",
-  "private": true,
+  "license": "MIT",
   "devDependencies": {
     "@types/bun": "latest",
     "@types/spotify-web-api-node": "^5.0.11"
