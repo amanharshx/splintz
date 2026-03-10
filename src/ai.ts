@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { GoogleGenAI, Content, FunctionDeclaration, Type } from "@google/genai";
 import {
   searchTracks,
   playTracks,
@@ -9,17 +10,21 @@ import {
   nowPlaying,
 } from "./spotify";
 
-export const isAiEnabled = !!process.env.ANTHROPIC_API_KEY;
+// ── Provider detection ───────────────────────────────────────────────────
 
-let client: Anthropic | null = null;
+type Provider = "gemini" | "anthropic" | null;
 
-async function getClient(): Promise<Anthropic> {
-  if (!client) {
-    const { default: Anthropic } = await import("@anthropic-ai/sdk");
-    client = new Anthropic();
-  }
-  return client;
+function detectProvider(): Provider {
+  if (process.env.GOOGLE_API_KEY) return "gemini";
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
+  return null;
 }
+
+const provider = detectProvider();
+export const isAiEnabled = provider !== null;
+export const aiProvider = provider;
+
+// ── Shared ───────────────────────────────────────────────────────────────
 
 const SYSTEM_PROMPT = `You are Splinter, a fun and friendly music assistant on Telegram. You control the user's Spotify.
 
@@ -45,7 +50,48 @@ Important rules:
 - If the user's request is vague ("play something"), ask a quick question about mood/genre
 - Keep responses SHORT — 1-2 lines max. This is chat, not email.`;
 
-const tools: Anthropic.Tool[] = [
+async function executeTool(
+  name: string,
+  input: Record<string, any>
+): Promise<string> {
+  try {
+    switch (name) {
+      case "search_tracks":
+        const tracks = await searchTracks(input.query, input.limit);
+        return JSON.stringify(tracks);
+      case "play_tracks":
+        return await playTracks(input.uris);
+      case "play_artist":
+        return await playArtist(input.artist);
+      case "pause":
+        return await pause();
+      case "resume":
+        return await resume();
+      case "skip":
+        return await skip();
+      case "now_playing":
+        return await nowPlaying();
+      default:
+        return `Unknown tool: ${name}`;
+    }
+  } catch (err: any) {
+    return `Error: ${err.message}`;
+  }
+}
+
+// ── Anthropic (Claude) ───────────────────────────────────────────────────
+
+let anthropicClient: Anthropic | null = null;
+
+async function getAnthropicClient(): Promise<Anthropic> {
+  if (!anthropicClient) {
+    const { default: Anthropic } = await import("@anthropic-ai/sdk");
+    anthropicClient = new Anthropic();
+  }
+  return anthropicClient;
+}
+
+const anthropicTools: Anthropic.Tool[] = [
   {
     name: "search_tracks",
     description:
@@ -119,52 +165,22 @@ const tools: Anthropic.Tool[] = [
   },
 ];
 
-// Per-user conversation history
-const conversations = new Map<number, Anthropic.MessageParam[]>();
+const anthropicConversations = new Map<number, Anthropic.MessageParam[]>();
 
-function getHistory(userId: number): Anthropic.MessageParam[] {
-  if (!conversations.has(userId)) {
-    conversations.set(userId, []);
+function getAnthropicHistory(userId: number): Anthropic.MessageParam[] {
+  if (!anthropicConversations.has(userId)) {
+    anthropicConversations.set(userId, []);
   }
-  const history = conversations.get(userId)!;
+  const history = anthropicConversations.get(userId)!;
   if (history.length > 20) {
     history.splice(0, history.length - 20);
   }
   return history;
 }
 
-async function executeTool(
-  name: string,
-  input: Record<string, any>
-): Promise<string> {
-  try {
-    switch (name) {
-      case "search_tracks":
-        const tracks = await searchTracks(input.query, input.limit);
-        return JSON.stringify(tracks);
-      case "play_tracks":
-        return await playTracks(input.uris);
-      case "play_artist":
-        return await playArtist(input.artist);
-      case "pause":
-        return await pause();
-      case "resume":
-        return await resume();
-      case "skip":
-        return await skip();
-      case "now_playing":
-        return await nowPlaying();
-      default:
-        return `Unknown tool: ${name}`;
-    }
-  } catch (err: any) {
-    return `Error: ${err.message}`;
-  }
-}
-
-export async function chat(userId: number, message: string): Promise<string> {
-  const anthropic = await getClient();
-  const history = getHistory(userId);
+async function chatAnthropic(userId: number, message: string): Promise<string> {
+  const anthropic = await getAnthropicClient();
+  const history = getAnthropicHistory(userId);
   history.push({ role: "user", content: message });
 
   let messages = [...history];
@@ -175,7 +191,7 @@ export async function chat(userId: number, message: string): Promise<string> {
       model: "claude-sonnet-4-20250514",
       max_tokens: 1024,
       system: SYSTEM_PROMPT,
-      tools,
+      tools: anthropicTools,
       messages,
     });
 
@@ -189,12 +205,9 @@ export async function chat(userId: number, message: string): Promise<string> {
 
     const toolResults: Anthropic.ToolResultBlockParam[] = [];
     for (const tool of toolBlocks) {
-      console.log(`Tool call: ${tool.name}(${JSON.stringify(tool.input)})`);
-      const result = await executeTool(
-        tool.name,
-        tool.input as Record<string, any>
-      );
-      console.log(`Tool result: ${result.slice(0, 200)}`);
+      console.log(`[Claude] Tool: ${tool.name}(${JSON.stringify(tool.input)})`);
+      const result = await executeTool(tool.name, tool.input as Record<string, any>);
+      console.log(`[Claude] Result: ${result.slice(0, 200)}`);
       toolResults.push({
         type: "tool_result",
         tool_use_id: tool.id,
@@ -209,8 +222,164 @@ export async function chat(userId: number, message: string): Promise<string> {
     (b): b is Anthropic.TextBlock => b.type === "text"
   );
   const reply = textBlocks.map((b) => b.text).join("\n") || "Done!";
-
   history.push({ role: "assistant", content: reply });
-
   return reply;
+}
+
+// ── Google Gemini ────────────────────────────────────────────────────────
+
+let geminiClient: GoogleGenAI | null = null;
+
+async function getGeminiClient(): Promise<GoogleGenAI> {
+  if (!geminiClient) {
+    const { GoogleGenAI } = await import("@google/genai");
+    geminiClient = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY! });
+  }
+  return geminiClient;
+}
+
+function getGeminiTools(): FunctionDeclaration[] {
+  return [
+    {
+      name: "search_tracks",
+      description:
+        "Search Spotify for tracks. Supports Spotify search syntax: artist:name, year:2016, genre:pop. Returns track info with URIs for playback. Always search before playing.",
+      parameters: {
+        type: "OBJECT" as any,
+        properties: {
+          query: {
+            type: "STRING" as any,
+            description:
+              "Spotify search query. Examples: 'artist:justin bieber year:2016', 'sad songs genre:pop', 'bohemian rhapsody'",
+          },
+          limit: {
+            type: "NUMBER" as any,
+            description: "Number of results (default 10, max 20)",
+          },
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "play_tracks",
+      description:
+        "Play a list of tracks by their Spotify URIs. First track plays immediately, rest are queued. Always pass multiple tracks so the user can skip.",
+      parameters: {
+        type: "OBJECT" as any,
+        properties: {
+          uris: {
+            type: "ARRAY" as any,
+            items: { type: "STRING" as any },
+            description: "Array of Spotify track URIs (e.g. spotify:track:xxx)",
+          },
+        },
+        required: ["uris"],
+      },
+    },
+    {
+      name: "play_artist",
+      description:
+        "Shuffle an artist's full catalog. Use this when the user wants to listen to an artist generally, not a specific song.",
+      parameters: {
+        type: "OBJECT" as any,
+        properties: {
+          artist: {
+            type: "STRING" as any,
+            description: "Artist name to search and play",
+          },
+        },
+        required: ["artist"],
+      },
+    },
+    {
+      name: "pause",
+      description: "Pause the current playback.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "resume",
+      description: "Resume playback.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "skip",
+      description: "Skip to the next track.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "now_playing",
+      description: "Get info about the currently playing track.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+  ];
+}
+
+const geminiConversations = new Map<number, Content[]>();
+
+function getGeminiHistory(userId: number): Content[] {
+  if (!geminiConversations.has(userId)) {
+    geminiConversations.set(userId, []);
+  }
+  const history = geminiConversations.get(userId)!;
+  if (history.length > 20) {
+    history.splice(0, history.length - 20);
+  }
+  return history;
+}
+
+async function chatGemini(userId: number, message: string): Promise<string> {
+  const ai = await getGeminiClient();
+  const history = getGeminiHistory(userId);
+
+  history.push({ role: "user", parts: [{ text: message }] });
+
+  let contents = [...history];
+
+  while (true) {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents,
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        tools: [{ functionDeclarations: getGeminiTools() }],
+      },
+    });
+
+    const functionCalls = response.functionCalls;
+
+    if (!functionCalls || functionCalls.length === 0) {
+      const text = response.text ?? "Done!";
+      history.push({ role: "model", parts: [{ text }] });
+      return text;
+    }
+
+    // Add assistant response with function calls
+    const assistantParts: any[] = functionCalls.map((fc) => ({
+      functionCall: { name: fc.name, args: fc.args },
+    }));
+    contents.push({ role: "model", parts: assistantParts });
+
+    // Execute tools and add results
+    const resultParts: any[] = [];
+    for (const fc of functionCalls) {
+      console.log(`[Gemini] Tool: ${fc.name}(${JSON.stringify(fc.args)})`);
+      const result = await executeTool(fc.name!, (fc.args ?? {}) as Record<string, any>);
+      console.log(`[Gemini] Result: ${result.slice(0, 200)}`);
+      resultParts.push({
+        functionResponse: {
+          name: fc.name,
+          response: { result },
+        },
+      });
+    }
+    contents.push({ role: "user", parts: resultParts });
+  }
+}
+
+// ── Unified export ───────────────────────────────────────────────────────
+
+export async function chat(userId: number, message: string): Promise<string> {
+  if (provider === "gemini") return chatGemini(userId, message);
+  if (provider === "anthropic") return chatAnthropic(userId, message);
+  return "AI is not configured. Set GOOGLE_API_KEY or ANTHROPIC_API_KEY in your .env";
 }

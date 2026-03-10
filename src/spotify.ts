@@ -12,6 +12,8 @@ const SCOPES = [
   "user-read-currently-playing",
   "playlist-read-private",
   "playlist-read-collaborative",
+  "playlist-modify-public",
+  "playlist-modify-private",
   "user-read-recently-played",
 ];
 
@@ -392,4 +394,168 @@ export async function getQueue(): Promise<string> {
   }
 
   return `📋 Queue:\n\n${lines.join("\n")}`;
+}
+
+/**
+ * Get info about the playlist currently being played from.
+ */
+export async function getCurrentPlaylist(): Promise<string> {
+  const data = await spotify.getMyCurrentPlaybackState();
+  if (!data.body || !data.body.context || data.body.context.type !== "playlist") {
+    return "📋 You're not playing from a playlist right now.";
+  }
+
+  const playlistId = data.body.context.uri.split(":").pop()!;
+  const pl = await spotify.getPlaylist(playlistId);
+  const p = pl.body;
+
+  const trackCount = p.tracks.total;
+  const owner = p.owner.display_name ?? "Unknown";
+  const desc = p.description ? `\n📝 ${p.description}` : "";
+  const url = p.external_urls.spotify;
+
+  const tracks = p.tracks.items.slice(0, 10).map((item, i) => {
+    if (!item.track || item.track.type !== "track") return `${i + 1}. (unavailable)`;
+    const t = item.track;
+    return `${i + 1}. ${t.name} — ${t.artists.map((a) => a.name).join(", ")}`;
+  });
+
+  const lines = [
+    `📋 *${p.name}*`,
+    `👤 by ${owner} · ${trackCount} tracks`,
+    desc,
+    ``,
+    tracks.join("\n"),
+    trackCount > 10 ? `\n_...and ${trackCount - 10} more_` : "",
+    `\n🔗 [Open in Spotify](${url})`,
+  ].filter(Boolean);
+
+  return lines.join("\n");
+}
+
+/**
+ * Get info about the artist of the currently playing track.
+ */
+export async function getCurrentArtist(): Promise<string> {
+  const data = await spotify.getMyCurrentPlayingTrack();
+  if (!data.body.item || data.body.item.type !== "track") {
+    return "🔇 Nothing is playing right now.";
+  }
+
+  const t = data.body.item;
+  const artistId = t.artists[0]?.id;
+  if (!artistId) return "😕 Couldn't find artist info.";
+
+  const [artistData, topTracksData] = await Promise.all([
+    spotify.getArtist(artistId),
+    spotify.getArtistTopTracks(artistId, "US"),
+  ]);
+
+  const a = artistData.body;
+  const topTracks = topTracksData.body.tracks.slice(0, 5);
+
+  const followers = a.followers.total >= 1_000_000
+    ? `${(a.followers.total / 1_000_000).toFixed(1)}M`
+    : a.followers.total >= 1_000
+      ? `${(a.followers.total / 1_000).toFixed(0)}K`
+      : `${a.followers.total}`;
+
+  const genres = a.genres.slice(0, 3).join(", ") || "—";
+  const url = a.external_urls.spotify;
+
+  const topLines = topTracks.map((t, i) =>
+    `${i + 1}. ${t.name}`
+  );
+
+  const lines = [
+    `🎤 *${a.name}*`,
+    ``,
+    `👥 ${followers} followers`,
+    `🎭 Genres: ${genres}`,
+    `🔥 Popularity: ${a.popularity}/100`,
+    ``,
+    `🏆 Top tracks:`,
+    ...topLines,
+    ``,
+    `🔗 [Open in Spotify](${url})`,
+  ];
+
+  return lines.join("\n");
+}
+
+/**
+ * Create a new playlist for the current user.
+ */
+export async function createPlaylist(name: string): Promise<string> {
+  const me = await spotify.getMe();
+  const pl = await spotify.createPlaylist(me.body.id, {
+    name,
+    public: false,
+    description: "Created by Splinter 🎵",
+  } as any);
+  return `📋 Created playlist *${pl.body.name}*!`;
+}
+
+/**
+ * Add the currently playing track to a playlist (by name, fuzzy match).
+ */
+export async function addCurrentToPlaylist(playlistName: string): Promise<string> {
+  const playing = await spotify.getMyCurrentPlayingTrack();
+  if (!playing.body.item || playing.body.item.type !== "track") {
+    return "🔇 Nothing is playing right now.";
+  }
+
+  const track = playing.body.item;
+  const playlist = await findPlaylist(playlistName);
+  if (!playlist) return `😕 Couldn't find a playlist matching "${playlistName}"`;
+
+  await spotify.addTracksToPlaylist(playlist.id, [track.uri]);
+  return `✅ Added *${track.name}* to *${playlist.name}*`;
+}
+
+/**
+ * Search for a track and add it to a playlist.
+ */
+export async function addSongToPlaylist(songQuery: string, playlistName: string): Promise<string> {
+  const playlist = await findPlaylist(playlistName);
+  if (!playlist) return `😕 Couldn't find a playlist matching "${playlistName}"`;
+
+  const results = await searchTracks(songQuery, 5);
+  if (results.length === 0) return `😕 Couldn't find a track matching "${songQuery}"`;
+
+  const track = results.reduce((best, t) => t.popularity > best.popularity ? t : best);
+  await spotify.addTracksToPlaylist(playlist.id, [track.uri]);
+  return `✅ Added *${track.name}* by ${track.artist} to *${playlist.name}*`;
+}
+
+/**
+ * Remove the currently playing track from a playlist.
+ */
+export async function removeCurrentFromPlaylist(playlistName: string): Promise<string> {
+  const playing = await spotify.getMyCurrentPlayingTrack();
+  if (!playing.body.item || playing.body.item.type !== "track") {
+    return "🔇 Nothing is playing right now.";
+  }
+
+  const track = playing.body.item;
+  const playlist = await findPlaylist(playlistName);
+  if (!playlist) return `😕 Couldn't find a playlist matching "${playlistName}"`;
+
+  await spotify.removeTracksFromPlaylist(playlist.id, [{ uri: track.uri }]);
+  return `🗑 Removed *${track.name}* from *${playlist.name}*`;
+}
+
+/**
+ * Fuzzy-find a user playlist by name.
+ */
+async function findPlaylist(query: string): Promise<{ id: string; name: string } | null> {
+  const data = await spotify.getUserPlaylists({ limit: 50 });
+  const playlists = data.body.items;
+  const lower = query.toLowerCase();
+
+  const match =
+    playlists.find((p) => p.name.toLowerCase() === lower) ??
+    playlists.find((p) => p.name.toLowerCase().includes(lower));
+
+  return match ? { id: match.id, name: match.name } : null;
 }

@@ -2,7 +2,7 @@ import { serve } from "bun";
 import bot from "./telegram";
 import app from "./server";
 import { setBotApi } from "./server";
-import { isAiEnabled } from "./ai";
+import { isAiEnabled, aiProvider } from "./ai";
 
 // Wire up bot API for OAuth notifications (avoids circular dep)
 setBotApi(bot.api);
@@ -17,4 +17,5 @@ serve({
 bot.start();
 
 console.log(`Spotify auth server running on http://localhost:${PORT}`);
-console.log(`Telegram bot is running! (mode: ${isAiEnabled ? "AI" : "regular"})`);
+const mode = isAiEnabled ? `AI (${aiProvider})` : "regular";
+console.log(`Telegram bot is running! (mode: ${mode})`);

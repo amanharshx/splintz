@@ -19,13 +19,26 @@ import {
   shuffle,
   repeat,
   getPlayerState,
+  getCurrentPlaylist,
+  getCurrentArtist,
+  createPlaylist,
+  addCurrentToPlaylist,
+  addSongToPlaylist,
+  removeCurrentFromPlaylist,
   type PlayerState,
 } from "./spotify";
-import { isAiEnabled, chat } from "./ai";
+import { isAiEnabled, aiProvider, chat } from "./ai";
 import { pendingAuth } from "./state";
 import crypto from "crypto";
 
 const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
+
+// Per-user mode: "ai" or "regular". Defaults to "ai" if AI is available.
+const userModes = new Map<number, "ai" | "regular">();
+
+function getUserMode(userId: number): "ai" | "regular" {
+  return userModes.get(userId) ?? (isAiEnabled ? "ai" : "regular");
+}
 
 bot.catch((err) => {
   console.error("Bot error:", err);
@@ -57,7 +70,11 @@ const HELP_TEXT =
   '  `play coldplay songs` — shuffle an artist\n' +
   '  `play bodyguard movie songs` — play a soundtrack\n' +
   '  `play playlist chill vibes` — play your playlist\n' +
-  '  `playlists` — list your playlists\n\n' +
+  '  `playlists` — list your playlists\n' +
+  '  `create playlist road trip` — create a playlist\n' +
+  '  `add this to chill vibes` — add current song\n' +
+  '  `add Shape of You to party` — add a song\n' +
+  '  `remove from chill vibes` — remove current song\n\n' +
   "*Controls:*\n" +
   "  `pause` / `stop` — pause playback\n" +
   "  `resume` / `play` — resume playback\n" +
@@ -70,8 +87,11 @@ const HELP_TEXT =
   "  `now playing` / `np` — what's playing\n" +
   "  `queue` — see upcoming tracks\n" +
   "  `lyrics` — show lyrics for current song\n" +
+  "  `this playlist` — current playlist info\n" +
+  "  `artist` — about the current artist\n" +
   "  `recently played` / `history` — last 10 tracks\n\n" +
   "*Other:*\n" +
+  "  /mode — switch between Smart and Default mode\n" +
   "  /login — connect Spotify\n" +
   "  /help — show this message";
 
@@ -90,6 +110,68 @@ bot.command("login", (ctx) => {
   return ctx.reply("🎵 Tap the button below to connect your Spotify account:", {
     reply_markup: keyboard,
   });
+});
+
+// ── Mode selection ───────────────────────────────────────────────────────
+
+bot.command("mode", (ctx) => {
+  const userId = ctx.from!.id;
+  const current = getUserMode(userId);
+
+  if (!isAiEnabled) {
+    return ctx.reply("🧠 Smart mode is not available — no API key configured.\n\nRunning in default mode.");
+  }
+
+  const keyboard = new InlineKeyboard()
+    .text(current === "ai" ? "🧠 Smart ✓" : "🧠 Smart", "mode:ai")
+    .text(current === "regular" ? "📋 Default ✓" : "📋 Default", "mode:regular");
+
+  return ctx.reply(
+    `*Choose your mode:*\n\n` +
+    `🧠 *Smart* — talk naturally, I'll figure it out\n` +
+    `📋 *Default* — use simple commands like "play", "pause", "queue"\n\n` +
+    `Current: *${current === "ai" ? "Smart" : "Default"}*`,
+    { parse_mode: "Markdown", reply_markup: keyboard }
+  );
+});
+
+bot.callbackQuery("mode:ai", async (ctx) => {
+  if (!isAiEnabled) {
+    return ctx.answerCallbackQuery("Smart mode not available — no API key set");
+  }
+  const userId = ctx.from.id;
+  userModes.set(userId, "ai");
+
+  const keyboard = new InlineKeyboard()
+    .text("🧠 Smart ✓", "mode:ai")
+    .text("📋 Default", "mode:regular");
+
+  await ctx.editMessageText(
+    `*Choose your mode:*\n\n` +
+    `🧠 *Smart* — talk naturally, I'll figure it out\n` +
+    `📋 *Default* — use simple commands like "play", "pause", "queue"\n\n` +
+    `Current: *Smart*`,
+    { parse_mode: "Markdown", reply_markup: keyboard }
+  );
+  await ctx.answerCallbackQuery("🧠 Switched to Smart mode");
+});
+
+bot.callbackQuery("mode:regular", async (ctx) => {
+  const userId = ctx.from.id;
+  userModes.set(userId, "regular");
+
+  const keyboard = new InlineKeyboard()
+    .text("🧠 Smart", "mode:ai")
+    .text("📋 Default ✓", "mode:regular");
+
+  await ctx.editMessageText(
+    `*Choose your mode:*\n\n` +
+    `🧠 *Smart* — talk naturally, I'll figure it out\n` +
+    `📋 *Default* — use simple commands like "play", "pause", "queue"\n\n` +
+    `Current: *Default*`,
+    { parse_mode: "Markdown", reply_markup: keyboard }
+  );
+  await ctx.answerCallbackQuery("📋 Switched to Default mode");
 });
 
 // ── Player ──────────────────────────────────────────────────────────────
@@ -175,7 +257,7 @@ bot.callbackQuery("player:repeat", async (ctx) => {
 
 // Playlist pagination
 bot.callbackQuery(/^playlists:(\d+)$/, async (ctx) => {
-  const page = parseInt(ctx.match[1]);
+  const page = parseInt(ctx.match[1]!);
   const { text, hasMore } = await getMyPlaylists(page);
   const keyboard = hasMore ? new InlineKeyboard().text("More ↓", `playlists:${page + 1}`) : undefined;
   await ctx.editMessageText(text, { parse_mode: "Markdown", reply_markup: keyboard });
@@ -345,15 +427,94 @@ async function handleRegularMode(
     return void (await ctx.reply(await getLyrics(), { parse_mode: "Markdown" }));
   }
 
+  // Current playlist info
   if (
-    lower === "my playlists" ||
-    lower === "playlists" ||
-    lower === "my playlist" ||
+    lower === "this playlist" ||
+    lower === "show me this playlist" ||
+    lower === "current playlist" ||
+    lower === "current song playlist" ||
+    lower === "what playlist" ||
+    lower === "what playlist is this" ||
+    lower === "which playlist"
+  ) {
+    return void (await ctx.reply(await getCurrentPlaylist(), { parse_mode: "Markdown" }));
+  }
+
+  // Artist info
+  if (
+    lower === "artist" ||
+    lower === "show me artist" ||
+    lower === "show artist" ||
+    lower === "about the artist" ||
+    lower === "about artist" ||
+    lower === "who is this" ||
+    lower === "who is this artist" ||
+    lower === "who is singing" ||
+    lower === "current artist"
+  ) {
+    return void (await ctx.reply(await getCurrentArtist(), { parse_mode: "Markdown" }));
+  }
+
+  // "show me playlist X" or "show me playlist by X" → play that playlist
+  const showPlaylistMatch = lower.match(
+    /^show\s+(?:me\s+)?playlist\s+(?:by\s+)?(.+)$/i
+  );
+  if (showPlaylistMatch?.[1]) {
+    const result = await playMyPlaylist(showPlaylistMatch[1]);
+    if (result.startsWith("😕")) {
+      return void (await ctx.reply(result, { parse_mode: "Markdown" }));
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    return void (await sendPlayer(ctx));
+  }
+
+  // "playlists" / "my playlists" / "show me playlists" / "show me playlist" → list all
+  if (
+    /^(?:show\s+(?:me\s+)?)?(?:my\s+)?playlists?$/.test(lower) ||
     lower === "show playlists"
   ) {
     const { text, hasMore } = await getMyPlaylists(0);
     const keyboard = hasMore ? new InlineKeyboard().text("More ↓", "playlists:1") : undefined;
     return void (await ctx.reply(text, { parse_mode: "Markdown", reply_markup: keyboard }));
+  }
+
+  // ── Playlist management ──
+
+  // "create playlist X"
+  const createMatch = lower.match(/^create\s+playlist\s+(.+)$/);
+  if (createMatch?.[1]) {
+    return void (await ctx.reply(await createPlaylist(createMatch[1]), { parse_mode: "Markdown" }));
+  }
+
+  // "add this to X" / "add this song to X" / "add to playlist X" / "save to X"
+  const addCurrentMatch = lower.match(
+    /^(?:add\s+(?:this|this\s+song|current\s+song)\s+to|add\s+to\s+(?:playlist\s+)?|save\s+(?:this\s+)?to\s*(?:playlist\s+)?)(.+)$/
+  );
+  if (addCurrentMatch?.[1]) {
+    const name = addCurrentMatch[1].trim();
+    return void (await ctx.reply(await addCurrentToPlaylist(name), { parse_mode: "Markdown" }));
+  }
+
+  // "add <song> to playlist <playlist>" / "add <song> to <playlist>"
+  const addSongMatch = lower.match(
+    /^add\s+(.+?)\s+to\s+(?:playlist\s+)?(.+)$/
+  );
+  if (addSongMatch?.[1] && addSongMatch[2]) {
+    // Skip if it looks like "add this/current" (handled above)
+    if (!/^(this|this\s+song|current\s+song)$/.test(addSongMatch[1].trim())) {
+      return void (await ctx.reply(
+        await addSongToPlaylist(addSongMatch[1].trim(), addSongMatch[2].trim()),
+        { parse_mode: "Markdown" }
+      ));
+    }
+  }
+
+  // "remove from playlist X" / "remove this from X"
+  const removeMatch = lower.match(
+    /^(?:remove|delete)\s+(?:this\s+)?(?:song\s+)?(?:from\s+(?:playlist\s+)?)(.+)$/
+  );
+  if (removeMatch?.[1]) {
+    return void (await ctx.reply(await removeCurrentFromPlaylist(removeMatch[1].trim()), { parse_mode: "Markdown" }));
   }
 
   // ── Play command ──
@@ -517,7 +678,7 @@ bot.on("message:text", async (ctx) => {
   console.log(`[${userId}] ${text}`);
 
   try {
-    if (isAiEnabled) {
+    if (getUserMode(userId) === "ai") {
       await handleAiMode(ctx, userId, text);
     } else {
       await handleRegularMode(ctx, userId, text);

@@ -4,7 +4,9 @@ import { handleCallback, getPlayerState, pause, resume, skip, previous, shuffle,
 import { pendingAuth } from "./state";
 
 // Bot API is set lazily to avoid circular dependency
-let botApi: { sendMessage: (chatId: number, text: string) => Promise<any> } | null = null;
+let botApi: {
+  sendMessage: (chatId: number, text: string, options?: any) => Promise<any>;
+} | null = null;
 
 export function setBotApi(api: typeof botApi) {
   botApi = api;
@@ -29,7 +31,26 @@ app.get("/callback", async (c) => {
       pendingAuth.delete(state);
       await botApi.sendMessage(
         chatId,
-        '✅ Spotify connected! You\'re all set.\n\n🎵 Try saying "play Shape of You" or "play coldplay songs"'
+        "✅ Spotify connected! You're all set.\n\nNow pick how you'd like to use me 👇",
+        { parse_mode: "Markdown" }
+      );
+      // Trigger mode selection right after login
+      await botApi.sendMessage(
+        chatId,
+        "*Choose your mode:*\n\n" +
+          "🧠 *Smart* — talk naturally, I'll figure it out\n" +
+          "📋 *Default* — use simple commands like \"play\", \"pause\", \"queue\"",
+        {
+          parse_mode: "Markdown",
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: "🧠 Smart", callback_data: "mode:ai" },
+                { text: "📋 Default", callback_data: "mode:regular" },
+              ],
+            ],
+          },
+        }
       );
     }
 

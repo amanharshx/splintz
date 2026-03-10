@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",
+    "@google/genai": "^1.44.0",
     "@napi-rs/canvas": "^0.1.96",
     "grammy": "^1.41.1",
     "hono": "^4.12.6",
