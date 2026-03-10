@@ -173,6 +173,15 @@ bot.callbackQuery("player:repeat", async (ctx) => {
   await ctx.answerCallbackQuery(labels[next]);
 });
 
+// Playlist pagination
+bot.callbackQuery(/^playlists:(\d+)$/, async (ctx) => {
+  const page = parseInt(ctx.match[1]);
+  const { text, hasMore } = await getMyPlaylists(page);
+  const keyboard = hasMore ? new InlineKeyboard().text("More ↓", `playlists:${page + 1}`) : undefined;
+  await ctx.editMessageText(text, { parse_mode: "Markdown", reply_markup: keyboard });
+  await ctx.answerCallbackQuery();
+});
+
 // Reset menu button to default (we use reply keyboard instead)
 if (WEBAPP_URL) {
   bot.api.setChatMenuButton({
@@ -342,7 +351,9 @@ async function handleRegularMode(
     lower === "my playlist" ||
     lower === "show playlists"
   ) {
-    return void (await ctx.reply(await getMyPlaylists(), { parse_mode: "Markdown" }));
+    const { text, hasMore } = await getMyPlaylists(0);
+    const keyboard = hasMore ? new InlineKeyboard().text("More ↓", "playlists:1") : undefined;
+    return void (await ctx.reply(text, { parse_mode: "Markdown", reply_markup: keyboard }));
   }
 
   // ── Play command ──

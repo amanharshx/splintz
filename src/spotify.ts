@@ -105,44 +105,31 @@ export async function playTracks(uris: string[]): Promise<string> {
 /**
  * Get user's playlists.
  */
-export async function getMyPlaylists(): Promise<string> {
-  // Fetch all playlists (paginated)
-  const all: { name: string; total: number }[] = [];
-  let offset = 0;
-  while (true) {
-    const data = await spotify.getUserPlaylists({ limit: 50, offset });
-    for (const p of data.body.items) {
-      all.push({ name: p.name, total: p.tracks.total });
-    }
-    if (!data.body.next) break;
-    offset += 50;
+export async function getMyPlaylists(page: number = 0): Promise<{ text: string; hasMore: boolean }> {
+  const PAGE_SIZE = 10;
+  const data = await spotify.getUserPlaylists({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
+  const playlists = data.body.items;
+  const total = data.body.total;
+
+  if (playlists.length === 0 && page === 0) {
+    return { text: "📋 You don't have any playlists.", hasMore: false };
   }
 
-  if (all.length === 0) return "📋 You don't have any playlists.";
+  if (playlists.length === 0) {
+    return { text: "📋 No more playlists.", hasMore: false };
+  }
 
-  const lines = all.map((p, i) =>
-    `${i + 1}. *${p.name}* (${p.total} tracks)`
+  const start = page * PAGE_SIZE;
+  const lines = playlists.map((p, i) =>
+    `${start + i + 1}. *${p.name}* (${p.tracks.total} tracks)`
   );
 
-  // Telegram message limit is 4096 chars
-  const header = `📋 Your playlists (${all.length}):\n\n`;
+  const showing = `${start + 1}–${start + playlists.length} of ${total}`;
+  const header = `📋 Your playlists (${showing}):\n\n`;
   const footer = `\n\nSay \`play playlist <name>\` to play one.`;
-  let msg = header + lines.join("\n") + footer;
+  const hasMore = (start + playlists.length) < total;
 
-  if (msg.length > 4096) {
-    // Truncate to fit
-    let truncated = header;
-    for (const line of lines) {
-      if (truncated.length + line.length + footer.length + 2 > 4096) {
-        truncated += `\n_...and more_`;
-        break;
-      }
-      truncated += line + "\n";
-    }
-    msg = truncated + footer;
-  }
-
-  return msg;
+  return { text: header + lines.join("\n") + footer, hasMore };
 }
 
 /**
