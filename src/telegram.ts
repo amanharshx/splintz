@@ -14,6 +14,8 @@ import {
   getQueue,
   recentlyPlayed,
   getLyrics,
+  getMyPlaylists,
+  playMyPlaylist,
   shuffle,
   repeat,
   getPlayerState,
@@ -53,7 +55,9 @@ const HELP_TEXT =
   "*Play music:*\n" +
   '  `play Shape of You` — play a song\n' +
   '  `play coldplay songs` — shuffle an artist\n' +
-  '  `play bodyguard movie songs` — play a soundtrack\n\n' +
+  '  `play bodyguard movie songs` — play a soundtrack\n' +
+  '  `play playlist chill vibes` — play your playlist\n' +
+  '  `playlists` — list your playlists\n\n' +
   "*Controls:*\n" +
   "  `pause` / `stop` — pause playback\n" +
   "  `resume` / `play` — resume playback\n" +
@@ -332,6 +336,15 @@ async function handleRegularMode(
     return void (await ctx.reply(await getLyrics(), { parse_mode: "Markdown" }));
   }
 
+  if (
+    lower === "my playlists" ||
+    lower === "playlists" ||
+    lower === "my playlist" ||
+    lower === "show playlists"
+  ) {
+    return void (await ctx.reply(await getMyPlaylists(), { parse_mode: "Markdown" }));
+  }
+
   // ── Play command ──
 
   const playMatch = text.match(/^play\s+(.+)$/i);
@@ -358,6 +371,17 @@ async function handleRegularMode(
           '🕺  "play 90s rock"'
       )
     );
+  }
+
+  // Check if it's a playlist request ("play playlist chill vibes" or "play my playlist chill")
+  const playlistMatch = query.match(/^(?:my\s+)?playlist\s+(.+)$/i);
+  if (playlistMatch?.[1]) {
+    const result = await playMyPlaylist(playlistMatch[1]);
+    if (result.startsWith("😕")) {
+      return void (await ctx.reply(result, { parse_mode: "Markdown" }));
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    return void (await sendPlayer(ctx));
   }
 
   // Check if it's a movie/album/soundtrack request

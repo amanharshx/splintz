@@ -10,6 +10,9 @@ const SCOPES = [
   "user-modify-playback-state",
   "user-read-playback-state",
   "user-read-currently-playing",
+  "playlist-read-private",
+  "playlist-read-collaborative",
+  "user-read-recently-played",
 ];
 
 export function getAuthUrl(state: string = "auth"): string {
@@ -97,6 +100,48 @@ export async function playTracks(uris: string[]): Promise<string> {
   }
 
   return "Playing.";
+}
+
+/**
+ * Get user's playlists.
+ */
+export async function getMyPlaylists(): Promise<string> {
+  const data = await spotify.getUserPlaylists({ limit: 15 });
+  const playlists = data.body.items;
+  if (playlists.length === 0) return "📋 You don't have any playlists.";
+
+  const lines = playlists.map((p, i) =>
+    `${i + 1}. *${p.name}* (${p.tracks.total} tracks)`
+  );
+  return `📋 Your playlists:\n\n${lines.join("\n")}\n\nSay \`play playlist <name>\` to play one.`;
+}
+
+/**
+ * Play a user's playlist by name (fuzzy match).
+ */
+export async function playMyPlaylist(query: string): Promise<string> {
+  const data = await spotify.getUserPlaylists({ limit: 50 });
+  const playlists = data.body.items;
+  if (playlists.length === 0) return "📋 You don't have any playlists.";
+
+  const lower = query.toLowerCase();
+
+  // Try exact match first, then includes
+  const match =
+    playlists.find((p) => p.name.toLowerCase() === lower) ??
+    playlists.find((p) => p.name.toLowerCase().includes(lower));
+
+  if (!match) {
+    const names = playlists.slice(0, 8).map((p) => `  • ${p.name}`).join("\n");
+    return `😕 Couldn't find a playlist matching "${query}"\n\nYour playlists:\n${names}`;
+  }
+
+  const deviceId = await getDevice();
+  if (!deviceId) return "📱 No Spotify device found. Open Spotify first.";
+
+  await spotify.setShuffle(true, { device_id: deviceId });
+  await spotify.play({ context_uri: match.uri, device_id: deviceId });
+  return `🎶 Now playing: *${match.name}* (${match.tracks.total} tracks, shuffled)`;
 }
 
 /**
