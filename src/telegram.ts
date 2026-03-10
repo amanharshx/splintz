@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard } from "grammy";
+import { Bot, InlineKeyboard, Keyboard } from "grammy";
 import {
   getAuthUrl,
   isAuthenticated,
@@ -60,7 +60,8 @@ const HELP_TEXT =
   "  `shuffle on` / `shuffle off` — toggle shuffle\n" +
   "  `loop` / `loop one` / `loop off`\n\n" +
   "*Info:*\n" +
-  "  `player` — open interactive player\n" +
+  "  `player` — show music player panel\n" +
+  "  `hide` — hide the player panel\n" +
   "  `now playing` / `np` — what's playing\n" +
   "  `queue` — see upcoming tracks\n" +
   "  `recently played` / `history` — last 10 tracks\n\n" +
@@ -88,21 +89,25 @@ bot.command("login", (ctx) => {
 // ── Player ──────────────────────────────────────────────────────────────
 
 async function sendPlayer(ctx: any): Promise<void> {
-  // If Web App URL is configured, show the Mini App button
-  if (WEBAPP_URL) {
-    const state = await getPlayerState();
-    const text = state
-      ? `🎧 *${state.trackName}*\n🎤 ${state.artists}\n💿 ${state.album} (${state.year})\n⏱ ${state.progress} / ${state.duration}`
-      : "🎵 Open the player to see what's playing";
+  const state = await getPlayerState();
 
-    const keyboard = new InlineKeyboard().webApp("🎵 Open Player", WEBAPP_URL);
+  if (WEBAPP_URL) {
+    // Reply keyboard with web app button → opens as compact bottom sheet
+    const keyboard = new Keyboard()
+      .webApp("🎵 Player", WEBAPP_URL)
+      .resized()
+      .persistent();
+
+    const text = state
+      ? `🎧 *${state.trackName}*\n🎤 ${state.artists}`
+      : "🎵 Tap the Player button below to control your music";
+
     await ctx.reply(text, {
       parse_mode: "Markdown",
       reply_markup: keyboard,
     });
   } else {
     // Fallback: text-only player with inline buttons
-    const state = await getPlayerState();
     if (!state) {
       await ctx.reply("🔇 Nothing is playing right now.");
       return;
@@ -162,15 +167,11 @@ bot.callbackQuery("player:repeat", async (ctx) => {
   await ctx.answerCallbackQuery(labels[next]);
 });
 
-// Set up the menu button (persistent player launcher)
+// Reset menu button to default (we use reply keyboard instead)
 if (WEBAPP_URL) {
   bot.api.setChatMenuButton({
-    menu_button: {
-      type: "web_app",
-      text: "🎵 Player",
-      web_app: { url: WEBAPP_URL },
-    },
-  }).catch(() => {}); // Ignore if already set
+    menu_button: { type: "default" },
+  }).catch(() => {});
 }
 
 // ── Per-user queue tracking ─────────────────────────────────────────────
@@ -230,6 +231,17 @@ async function handleRegularMode(
   text: string
 ): Promise<void> {
   const lower = text.toLowerCase().trim();
+
+  // ── Show/hide player panel ──
+
+  if (lower === "hide" || lower === "hide player" || lower === "close player") {
+    return void (
+      await ctx.reply("🎵 Player hidden. Say *player* to show it again.", {
+        parse_mode: "Markdown",
+        reply_markup: { remove_keyboard: true },
+      })
+    );
+  }
 
   // ── Playback controls ──
 
