@@ -11,7 +11,7 @@ import {
   nowPlaying,
 } from "./spotify";
 import { isAiEnabled, chat } from "./ai";
-import { pendingAuth } from "./server";
+import { pendingAuth } from "./state";
 import crypto from "crypto";
 
 const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
@@ -78,7 +78,7 @@ async function handleAiMode(
 const JUNK_PATTERNS =
   /\b(cover|karaoke|tribute|instrumental|8.?bit|lullaby|music\s*box)\b/i;
 const ARTIST_SUFFIXES =
-  /\s+(songs?|music|tracks?|hits|playlist|mix|top\s*hits)$/i;
+  /\s+(songs|music|tracks|hits|playlist|mix|top\s*hits)$/i;
 const VAGUE_QUERIES = /^(songs?|music|tracks?|something|anything|stuff)$/i;
 
 function scoreTrack(
@@ -234,7 +234,10 @@ async function handleRegularMode(
     .map((t) => ({ ...t, score: scoreTrack(t, queryWords) }))
     .sort((a, b) => b.score - a.score);
 
-  const topTracks = scored.slice(0, 10);
+  // Only keep tracks that score at least 60% of the best result — drops unrelated junk
+  const bestScore = scored[0]?.score ?? 0;
+  const threshold = bestScore * 0.6;
+  const topTracks = scored.filter((t) => t.score >= threshold).slice(0, 10);
   const uris = topTracks.map((t) => t.uri);
 
   console.log(

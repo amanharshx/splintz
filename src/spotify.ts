@@ -81,6 +81,8 @@ export async function searchTracks(
 export async function playTracks(uris: string[]): Promise<string> {
   const deviceId = await getDevice();
   if (!deviceId) return "No Spotify device found. Open Spotify on your phone or computer first.";
+  // Disable shuffle so tracks play in the order we chose (best match first)
+  await spotify.setShuffle(false, { device_id: deviceId });
   await spotify.play({ uris, device_id: deviceId });
   return "Playing.";
 }

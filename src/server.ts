@@ -1,9 +1,13 @@
 import { Hono } from "hono";
 import { handleCallback } from "./spotify";
-import bot from "./telegram";
+import { pendingAuth } from "./state";
 
-// Pending OAuth flows: state -> chatId
-export const pendingAuth = new Map<string, number>();
+// Bot API is set lazily to avoid circular dependency
+let botApi: { sendMessage: (chatId: number, text: string) => Promise<any> } | null = null;
+
+export function setBotApi(api: typeof botApi) {
+  botApi = api;
+}
 
 const app = new Hono();
 
@@ -17,11 +21,11 @@ app.get("/callback", async (c) => {
 
     // Notify the user on Telegram
     const chatId = pendingAuth.get(state);
-    if (chatId) {
+    if (chatId && botApi) {
       pendingAuth.delete(state);
-      await bot.api.sendMessage(
+      await botApi.sendMessage(
         chatId,
-        "Spotify connected! You're all set. Try saying \"play Shape of You\" or \"play coldplay songs\""
+        'Spotify connected! You\'re all set. Try saying "play Shape of You" or "play coldplay songs"'
       );
     }
 
