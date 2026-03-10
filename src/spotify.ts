@@ -106,14 +106,43 @@ export async function playTracks(uris: string[]): Promise<string> {
  * Get user's playlists.
  */
 export async function getMyPlaylists(): Promise<string> {
-  const data = await spotify.getUserPlaylists({ limit: 15 });
-  const playlists = data.body.items;
-  if (playlists.length === 0) return "📋 You don't have any playlists.";
+  // Fetch all playlists (paginated)
+  const all: { name: string; total: number }[] = [];
+  let offset = 0;
+  while (true) {
+    const data = await spotify.getUserPlaylists({ limit: 50, offset });
+    for (const p of data.body.items) {
+      all.push({ name: p.name, total: p.tracks.total });
+    }
+    if (!data.body.next) break;
+    offset += 50;
+  }
 
-  const lines = playlists.map((p, i) =>
-    `${i + 1}. *${p.name}* (${p.tracks.total} tracks)`
+  if (all.length === 0) return "📋 You don't have any playlists.";
+
+  const lines = all.map((p, i) =>
+    `${i + 1}. *${p.name}* (${p.total} tracks)`
   );
-  return `📋 Your playlists:\n\n${lines.join("\n")}\n\nSay \`play playlist <name>\` to play one.`;
+
+  // Telegram message limit is 4096 chars
+  const header = `📋 Your playlists (${all.length}):\n\n`;
+  const footer = `\n\nSay \`play playlist <name>\` to play one.`;
+  let msg = header + lines.join("\n") + footer;
+
+  if (msg.length > 4096) {
+    // Truncate to fit
+    let truncated = header;
+    for (const line of lines) {
+      if (truncated.length + line.length + footer.length + 2 > 4096) {
+        truncated += `\n_...and more_`;
+        break;
+      }
+      truncated += line + "\n";
+    }
+    msg = truncated + footer;
+  }
+
+  return msg;
 }
 
 /**
