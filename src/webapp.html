@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Splinter Player</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: linear-gradient(135deg, #0f0f1a 0%, #1a1035 40%, #251545 70%, #0f0f1a 100%);
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow-x: hidden;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    .player {
+      width: 100%;
+      max-width: 420px;
+      padding: 32px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* Album Art */
+    .album-art-container {
+      position: relative;
+      width: 280px;
+      height: 280px;
+      margin-bottom: 32px;
+    }
+
+    .album-art-glow {
+      position: absolute;
+      inset: -20px;
+      border-radius: 32px;
+      background: radial-gradient(circle, rgba(168, 85, 247, 0.3) 0%, transparent 70%);
+      filter: blur(20px);
+      z-index: 0;
+      transition: opacity 0.5s;
+    }
+
+    .album-art {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 20px;
+      overflow: hidden;
+      z-index: 1;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    }
+
+    .album-art img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: opacity 0.3s;
+    }
+
+    .album-art-placeholder {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(135deg, #6b21a8, #ec4899);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 80px;
+    }
+
+    /* Track Info */
+    .track-info {
+      width: 100%;
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    .track-name {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 6px;
+    }
+
+    .track-artist {
+      font-size: 15px;
+      color: rgba(255, 255, 255, 0.6);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 4px;
+    }
+
+    .track-album {
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.35);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Progress Bar */
+    .progress-container {
+      width: 100%;
+      margin-bottom: 28px;
+    }
+
+    .progress-bar-wrapper {
+      width: 100%;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 3px;
+      cursor: pointer;
+      position: relative;
+      margin-bottom: 8px;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: linear-gradient(90deg, #a855f7, #ec4899);
+      position: relative;
+      transition: width 0.3s linear;
+      max-width: 100%;
+    }
+
+    .progress-dot {
+      position: absolute;
+      right: -7px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 10px rgba(168, 85, 247, 0.5);
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+
+    .progress-bar-wrapper:hover .progress-dot,
+    .progress-bar-wrapper:active .progress-dot {
+      opacity: 1;
+    }
+
+    .progress-times {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.4);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Controls */
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .control-btn {
+      background: none;
+      border: none;
+      color: rgba(255, 255, 255, 0.65);
+      cursor: pointer;
+      padding: 12px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .control-btn:active {
+      transform: scale(0.9);
+    }
+
+    .control-btn:hover {
+      color: #fff;
+    }
+
+    .control-btn.active {
+      color: #a855f7;
+    }
+
+    .control-btn svg {
+      width: 24px;
+      height: 24px;
+      fill: currentColor;
+    }
+
+    .play-btn {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #c084fc, #e879f9, #818cf8);
+      color: #fff;
+      margin: 0 12px;
+      box-shadow: 0 4px 24px rgba(168, 85, 247, 0.4);
+      transition: all 0.15s;
+    }
+
+    .play-btn:hover {
+      transform: scale(1.05);
+      box-shadow: 0 6px 32px rgba(168, 85, 247, 0.6);
+    }
+
+    .play-btn:active {
+      transform: scale(0.95);
+    }
+
+    .play-btn svg {
+      width: 28px;
+      height: 28px;
+    }
+
+    /* Loading state */
+    .loading {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid rgba(255, 255, 255, 0.1);
+      border-top-color: #a855f7;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-text {
+      color: rgba(255, 255, 255, 0.5);
+      font-size: 14px;
+    }
+
+    /* Nothing playing */
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 60vh;
+      gap: 12px;
+      text-align: center;
+      padding: 0 32px;
+    }
+
+    .empty-state .icon { font-size: 48px; margin-bottom: 8px; }
+    .empty-state h2 { font-size: 20px; font-weight: 600; }
+    .empty-state p { color: rgba(255, 255, 255, 0.5); font-size: 14px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div id="loading" class="loading">
+    <div class="spinner"></div>
+    <div class="loading-text">Connecting to Spotify...</div>
+  </div>
+
+  <div id="empty" class="empty-state" style="display:none">
+    <div class="icon">🎵</div>
+    <h2>Nothing playing</h2>
+    <p>Play something on Telegram first,<br>then come back here!</p>
+  </div>
+
+  <div id="player" class="player" style="display:none">
+    <div class="album-art-container">
+      <div class="album-art-glow"></div>
+      <div class="album-art">
+        <img id="art" src="" alt="Album art">
+        <div class="album-art-placeholder" id="art-placeholder">♪</div>
+      </div>
+    </div>
+
+    <div class="track-info">
+      <div class="track-name" id="track-name">—</div>
+      <div class="track-artist" id="track-artist">—</div>
+      <div class="track-album" id="track-album">—</div>
+    </div>
+
+    <div class="progress-container">
+      <div class="progress-bar-wrapper" id="progress-wrapper">
+        <div class="progress-bar-fill" id="progress-fill" style="width: 0%">
+          <div class="progress-dot"></div>
+        </div>
+      </div>
+      <div class="progress-times">
+        <span id="time-current">0:00</span>
+        <span id="time-total">0:00</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="control-btn" id="btn-shuffle" title="Shuffle">
+        <svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+      </button>
+      <button class="control-btn" id="btn-prev" title="Previous">
+        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+      </button>
+      <button class="control-btn play-btn" id="btn-play" title="Play/Pause">
+        <svg id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="icon-pause" viewBox="0 0 24 24" style="display:none"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+      </button>
+      <button class="control-btn" id="btn-next" title="Next">
+        <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+      </button>
+      <button class="control-btn" id="btn-repeat" title="Repeat">
+        <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      tg.setHeaderColor('#0f0f1a');
+      tg.setBackgroundColor('#0f0f1a');
+    }
+
+    const API_BASE = '';  // Same origin
+    let state = null;
+    let polling = null;
+
+    // Elements
+    const $loading = document.getElementById('loading');
+    const $empty = document.getElementById('empty');
+    const $player = document.getElementById('player');
+    const $art = document.getElementById('art');
+    const $artPlaceholder = document.getElementById('art-placeholder');
+    const $trackName = document.getElementById('track-name');
+    const $trackArtist = document.getElementById('track-artist');
+    const $trackAlbum = document.getElementById('track-album');
+    const $progressFill = document.getElementById('progress-fill');
+    const $timeCurrent = document.getElementById('time-current');
+    const $timeTotal = document.getElementById('time-total');
+    const $btnPlay = document.getElementById('btn-play');
+    const $iconPlay = document.getElementById('icon-play');
+    const $iconPause = document.getElementById('icon-pause');
+    const $btnShuffle = document.getElementById('btn-shuffle');
+    const $btnRepeat = document.getElementById('btn-repeat');
+
+    function formatTime(ms) {
+      const mins = Math.floor(ms / 60000);
+      const secs = Math.floor((ms % 60000) / 1000);
+      return `${mins}:${secs.toString().padStart(2, '0')}`;
+    }
+
+    function showView(view) {
+      $loading.style.display = view === 'loading' ? 'flex' : 'none';
+      $empty.style.display = view === 'empty' ? 'flex' : 'none';
+      $player.style.display = view === 'player' ? 'flex' : 'none';
+    }
+
+    function updateUI(s) {
+      state = s;
+      if (!s) {
+        showView('empty');
+        return;
+      }
+      showView('player');
+
+      // Album art
+      if (s.albumArtUrl) {
+        $art.src = s.albumArtUrl;
+        $art.style.display = 'block';
+        $artPlaceholder.style.display = 'none';
+      } else {
+        $art.style.display = 'none';
+        $artPlaceholder.style.display = 'flex';
+      }
+
+      // Track info
+      $trackName.textContent = s.trackName;
+      $trackArtist.textContent = s.artists;
+      $trackAlbum.textContent = `${s.album}  •  ${s.year}`;
+
+      // Progress
+      const pct = s.durationMs > 0 ? (s.progressMs / s.durationMs) * 100 : 0;
+      $progressFill.style.width = `${Math.min(pct, 100)}%`;
+      $timeCurrent.textContent = formatTime(s.progressMs);
+      $timeTotal.textContent = formatTime(s.durationMs);
+
+      // Play/pause
+      $iconPlay.style.display = s.isPlaying ? 'none' : 'block';
+      $iconPause.style.display = s.isPlaying ? 'block' : 'none';
+
+      // Shuffle
+      $btnShuffle.classList.toggle('active', s.shuffle);
+
+      // Repeat
+      $btnRepeat.classList.toggle('active', s.repeat !== 'off');
+    }
+
+    async function apiCall(endpoint, method = 'POST') {
+      try {
+        const res = await fetch(`${API_BASE}/api/player/${endpoint}`, { method });
+        return await res.json();
+      } catch (err) {
+        console.error('API error:', err);
+        return null;
+      }
+    }
+
+    async function fetchState() {
+      const s = await apiCall('state', 'GET');
+      updateUI(s);
+      return s;
+    }
+
+    // Controls
+    $btnPlay.addEventListener('click', async () => {
+      if (!state) return;
+      // Optimistic UI update
+      state.isPlaying = !state.isPlaying;
+      updateUI(state);
+
+      await apiCall(state.isPlaying ? 'resume' : 'pause');
+      setTimeout(fetchState, 300);
+    });
+
+    document.getElementById('btn-prev').addEventListener('click', async () => {
+      await apiCall('prev');
+      setTimeout(fetchState, 500);
+    });
+
+    document.getElementById('btn-next').addEventListener('click', async () => {
+      await apiCall('next');
+      setTimeout(fetchState, 500);
+    });
+
+    $btnShuffle.addEventListener('click', async () => {
+      if (!state) return;
+      state.shuffle = !state.shuffle;
+      updateUI(state);
+      await apiCall(`shuffle?on=${state.shuffle}`);
+      setTimeout(fetchState, 300);
+    });
+
+    $btnRepeat.addEventListener('click', async () => {
+      if (!state) return;
+      const modes = ['off', 'context', 'track'];
+      const idx = modes.indexOf(state.repeat);
+      state.repeat = modes[(idx + 1) % 3];
+      updateUI(state);
+      await apiCall(`repeat?mode=${state.repeat}`);
+      setTimeout(fetchState, 300);
+    });
+
+    // Init
+    (async () => {
+      await fetchState();
+      // Poll every 2 seconds
+      polling = setInterval(fetchState, 2000);
+    })();
+  </script>
+</body>
+</html>

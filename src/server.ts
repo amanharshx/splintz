@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { handleCallback } from "./spotify";
+import { cors } from "hono/cors";
+import { handleCallback, getPlayerState, pause, resume, skip, previous, shuffle, repeat } from "./spotify";
 import { pendingAuth } from "./state";
 
 // Bot API is set lazily to avoid circular dependency
@@ -11,6 +12,10 @@ export function setBotApi(api: typeof botApi) {
 
 const app = new Hono();
 
+app.use("/api/*", cors());
+
+// ── Spotify OAuth callback ──────────────────────────────────────────────
+
 app.get("/callback", async (c) => {
   const code = c.req.query("code");
   const state = c.req.query("state") ?? "";
@@ -19,7 +24,6 @@ app.get("/callback", async (c) => {
   try {
     await handleCallback(code);
 
-    // Notify the user on Telegram
     const chatId = pendingAuth.get(state);
     if (chatId && botApi) {
       pendingAuth.delete(state);
@@ -36,6 +40,53 @@ app.get("/callback", async (c) => {
     console.error("OAuth callback error:", err);
     return c.text("Failed to authenticate with Spotify", 500);
   }
+});
+
+// ── Web App (Mini App) ──────────────────────────────────────────────────
+
+app.get("/app", async (c) => {
+  const path = import.meta.dir + "/webapp.html";
+  const html = await Bun.file(path).text();
+  return c.html(html);
+});
+
+// ── Player API (for the Web App) ────────────────────────────────────────
+
+app.get("/api/player/state", async (c) => {
+  const state = await getPlayerState();
+  return c.json(state);
+});
+
+app.post("/api/player/pause", async (c) => {
+  await pause();
+  return c.json({ ok: true });
+});
+
+app.post("/api/player/resume", async (c) => {
+  await resume();
+  return c.json({ ok: true });
+});
+
+app.post("/api/player/next", async (c) => {
+  await skip();
+  return c.json({ ok: true });
+});
+
+app.post("/api/player/prev", async (c) => {
+  await previous();
+  return c.json({ ok: true });
+});
+
+app.post("/api/player/shuffle", async (c) => {
+  const on = c.req.query("on") === "true";
+  await shuffle(on);
+  return c.json({ ok: true, shuffle: on });
+});
+
+app.post("/api/player/repeat", async (c) => {
+  const mode = (c.req.query("mode") ?? "off") as "off" | "track" | "context";
+  await repeat(mode);
+  return c.json({ ok: true, repeat: mode });
 });
 
 app.get("/", (c) => c.text("Bot is running"));

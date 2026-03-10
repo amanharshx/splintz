@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard, InputFile } from "grammy";
+import { Bot, InlineKeyboard } from "grammy";
 import {
   getAuthUrl,
   isAuthenticated,
@@ -18,7 +18,6 @@ import {
   getPlayerState,
   type PlayerState,
 } from "./spotify";
-import { renderPlayerImage } from "./player-image";
 import { isAiEnabled, chat } from "./ai";
 import { pendingAuth } from "./state";
 import crypto from "crypto";
@@ -29,6 +28,9 @@ bot.catch((err) => {
   console.error("Bot error:", err);
 });
 
+// Web App URL — set via env, must be HTTPS for Telegram
+const WEBAPP_URL = process.env.WEBAPP_URL;
+
 bot.command("start", (ctx) => {
   const aiNote = isAiEnabled
     ? "I'm powered by AI — just tell me what you want to hear in plain english! 💬"
@@ -37,7 +39,7 @@ bot.command("start", (ctx) => {
       '🎤  "play coldplay songs"\n' +
       '⏸  "pause" / "resume"\n' +
       '⏭  "next" / "skip"\n' +
-      '🎧  "now playing"\n' +
+      '🎧  "player" — open music player\n' +
       '📋  "queue"';
 
   return ctx.reply(
@@ -58,6 +60,7 @@ const HELP_TEXT =
   "  `shuffle on` / `shuffle off` — toggle shuffle\n" +
   "  `loop` / `loop one` / `loop off`\n\n" +
   "*Info:*\n" +
+  "  `player` — open interactive player\n" +
   "  `now playing` / `np` — what's playing\n" +
   "  `queue` — see upcoming tracks\n" +
   "  `recently played` / `history` — last 10 tracks\n\n" +
@@ -82,73 +85,51 @@ bot.command("login", (ctx) => {
   });
 });
 
-// ── Interactive player (image-based) ────────────────────────────────────
-
-function buildPlayerKeyboard(state: PlayerState): InlineKeyboard {
-  const shuffleLabel = state.shuffle ? "🔀 ✓" : "🔀";
-  const playPause = state.isPlaying ? "⏸" : "▶️";
-  const repeatLabels = { off: "🔁", track: "🔂 ✓", context: "🔁 ✓" };
-  const repeatLabel = repeatLabels[state.repeat];
-
-  return new InlineKeyboard()
-    .text("⏮", "player:prev")
-    .text(playPause, "player:playpause")
-    .text("⏭", "player:next")
-    .text(shuffleLabel, "player:shuffle")
-    .text(repeatLabel, "player:repeat");
-}
+// ── Player ──────────────────────────────────────────────────────────────
 
 async function sendPlayer(ctx: any): Promise<void> {
-  const state = await getPlayerState();
-  if (!state) {
-    await ctx.reply("🔇 Nothing is playing right now.");
-    return;
-  }
+  // If Web App URL is configured, show the Mini App button
+  if (WEBAPP_URL) {
+    const state = await getPlayerState();
+    const text = state
+      ? `🎧 *${state.trackName}*\n🎤 ${state.artists}\n💿 ${state.album} (${state.year})\n⏱ ${state.progress} / ${state.duration}`
+      : "🎵 Open the player to see what's playing";
 
-  try {
-    const imageBuffer = await renderPlayerImage(state);
-    await ctx.replyWithPhoto(new InputFile(imageBuffer, "player.png"), {
-      reply_markup: buildPlayerKeyboard(state),
+    const keyboard = new InlineKeyboard().webApp("🎵 Open Player", WEBAPP_URL);
+    await ctx.reply(text, {
+      parse_mode: "Markdown",
+      reply_markup: keyboard,
     });
-  } catch (err) {
-    console.error("Failed to render player image:", err);
-    // Fallback to text
+  } else {
+    // Fallback: text-only player with inline buttons
+    const state = await getPlayerState();
+    if (!state) {
+      await ctx.reply("🔇 Nothing is playing right now.");
+      return;
+    }
+
+    const shuffleLabel = state.shuffle ? "🔀 ✓" : "🔀";
+    const playPause = state.isPlaying ? "⏸" : "▶️";
+    const repeatLabels = { off: "🔁", track: "🔂 ✓", context: "🔁 ✓" };
+
+    const keyboard = new InlineKeyboard()
+      .text("⏮", "player:prev")
+      .text(playPause, "player:playpause")
+      .text("⏭", "player:next")
+      .text(shuffleLabel, "player:shuffle")
+      .text(repeatLabels[state.repeat], "player:repeat");
+
     await ctx.reply(
       `🎧 *${state.trackName}*\n🎤 ${state.artists}\n💿 ${state.album} (${state.year})\n⏱ ${state.progress} / ${state.duration}`,
-      { parse_mode: "Markdown", reply_markup: buildPlayerKeyboard(state) }
+      { parse_mode: "Markdown", reply_markup: keyboard }
     );
   }
 }
 
-async function updatePlayer(ctx: any): Promise<void> {
-  await new Promise((r) => setTimeout(r, 400));
-  const state = await getPlayerState();
-  if (!state) return;
-
-  try {
-    const imageBuffer = await renderPlayerImage(state);
-    const media = {
-      type: "photo" as const,
-      media: new InputFile(imageBuffer, "player.png"),
-    };
-    await ctx.editMessageMedia(media, {
-      reply_markup: buildPlayerKeyboard(state),
-    });
-  } catch (err) {
-    // If media edit fails, just update the keyboard
-    try {
-      await ctx.editMessageReplyMarkup({
-        reply_markup: buildPlayerKeyboard(state),
-      });
-    } catch {}
-  }
-}
-
-// Handle player button presses
+// Fallback inline button handlers (when no Web App)
 bot.callbackQuery("player:prev", async (ctx) => {
   await previous();
   await ctx.answerCallbackQuery("⏮");
-  await updatePlayer(ctx);
 });
 
 bot.callbackQuery("player:playpause", async (ctx) => {
@@ -160,21 +141,17 @@ bot.callbackQuery("player:playpause", async (ctx) => {
     await resume();
     await ctx.answerCallbackQuery("▶️ Playing");
   }
-  await updatePlayer(ctx);
 });
 
 bot.callbackQuery("player:next", async (ctx) => {
   await skip();
   await ctx.answerCallbackQuery("⏭");
-  await updatePlayer(ctx);
 });
 
 bot.callbackQuery("player:shuffle", async (ctx) => {
   const state = await getPlayerState();
-  const newState = !state?.shuffle;
-  await shuffle(newState);
-  await ctx.answerCallbackQuery(newState ? "🔀 Shuffle on" : "🔀 Shuffle off");
-  await updatePlayer(ctx);
+  await shuffle(!state?.shuffle);
+  await ctx.answerCallbackQuery(state?.shuffle ? "🔀 Shuffle off" : "🔀 Shuffle on");
 });
 
 bot.callbackQuery("player:repeat", async (ctx) => {
@@ -183,8 +160,18 @@ bot.callbackQuery("player:repeat", async (ctx) => {
   await repeat(next);
   const labels = { off: "🔁 Loop off", context: "🔁 Loop all", track: "🔂 Loop one" };
   await ctx.answerCallbackQuery(labels[next]);
-  await updatePlayer(ctx);
 });
+
+// Set up the menu button (persistent player launcher)
+if (WEBAPP_URL) {
+  bot.api.setChatMenuButton({
+    menu_button: {
+      type: "web_app",
+      text: "🎵 Player",
+      web_app: { url: WEBAPP_URL },
+    },
+  }).catch(() => {}); // Ignore if already set
+}
 
 // ── Per-user queue tracking ─────────────────────────────────────────────
 
@@ -350,7 +337,7 @@ async function handleRegularMode(
     );
   }
 
-  // Check if it's a movie/album/soundtrack request (before artist check)
+  // Check if it's a movie/album/soundtrack request
   const ALBUM_PATTERNS = /\b(movie|film|album|soundtrack|ost)\b/i;
   if (ALBUM_PATTERNS.test(query)) {
     const albumQuery = query.replace(ALBUM_PATTERNS, "").replace(ARTIST_SUFFIXES, "").trim();
@@ -417,7 +404,6 @@ async function handleRegularMode(
     .map((t) => ({ ...t, score: scoreTrack(t, queryWords) }))
     .sort((a, b) => b.score - a.score);
 
-  // Dedupe by track name + artist (same song can appear with different IDs)
   const seenNames = new Set<string>();
   const deduped = scored.filter((t) => {
     const key = `${t.name.toLowerCase()}::${t.artist.toLowerCase()}`;
@@ -426,7 +412,6 @@ async function handleRegularMode(
     return true;
   });
 
-  // Only keep tracks that score at least 60% of the best result
   const bestScore = deduped[0]?.score ?? 0;
   const threshold = bestScore * 0.6;
   const topTracks = deduped
@@ -444,7 +429,6 @@ async function handleRegularMode(
         .join("\n  ")
   );
 
-  // Save queue state
   userQueues.set(userId, {
     tracks: topTracks.map((t) => ({
       name: t.name,
@@ -459,7 +443,6 @@ async function handleRegularMode(
     return void (await ctx.reply(`📱 ${result}`));
   }
 
-  // Show interactive player with image
   await new Promise((r) => setTimeout(r, 300));
   await sendPlayer(ctx);
 }
