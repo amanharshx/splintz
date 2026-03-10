@@ -1,14 +1,30 @@
 import { Hono } from "hono";
 import { handleCallback } from "./spotify";
+import bot from "./telegram";
+
+// Pending OAuth flows: state -> chatId
+export const pendingAuth = new Map<string, number>();
 
 const app = new Hono();
 
 app.get("/callback", async (c) => {
   const code = c.req.query("code");
+  const state = c.req.query("state") ?? "";
   if (!code) return c.text("Missing code parameter", 400);
 
   try {
     await handleCallback(code);
+
+    // Notify the user on Telegram
+    const chatId = pendingAuth.get(state);
+    if (chatId) {
+      pendingAuth.delete(state);
+      await bot.api.sendMessage(
+        chatId,
+        "Spotify connected! You're all set. Try saying \"play Shape of You\" or \"play coldplay songs\""
+      );
+    }
+
     return c.html(
       "<h1>Connected to Spotify!</h1><p>You can close this tab and go back to Telegram.</p>"
     );

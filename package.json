@@ -11,6 +11,7 @@
     "typescript": "^5"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.78.0",
     "grammy": "^1.41.1",
     "hono": "^4.12.6",
     "spotify-web-api-node": "^5.0.2"

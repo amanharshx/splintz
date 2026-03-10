@@ -12,13 +12,13 @@ const SCOPES = [
   "user-read-currently-playing",
 ];
 
-export function getAuthUrl(): string {
+export function getAuthUrl(state: string = "auth"): string {
   const params = new URLSearchParams({
     client_id: process.env.SPOTIFY_CLIENT_ID!,
     response_type: "code",
     redirect_uri: `${process.env.BASE_URL}/callback`,
     scope: SCOPES.join(" "),
-    state: "auth",
+    state,
   });
   return `https://accounts.spotify.com/authorize?${params.toString()}`;
 }
@@ -27,13 +27,10 @@ export async function handleCallback(code: string) {
   const data = await spotify.authorizationCodeGrant(code);
   spotify.setAccessToken(data.body.access_token);
   spotify.setRefreshToken(data.body.refresh_token);
-
-  // Auto-refresh before expiry
   scheduleRefresh(data.body.expires_in);
 }
 
 function scheduleRefresh(expiresIn: number) {
-  // Refresh 60 seconds before expiry
   setTimeout(async () => {
     try {
       const data = await spotify.refreshAccessToken();
@@ -49,213 +46,103 @@ export function isAuthenticated(): boolean {
   return !!spotify.getAccessToken();
 }
 
-const JUNK_PATTERNS = /\b(cover|karaoke|tribute|instrumental|remix|8.?bit|lullaby|music\s*box)\b/i;
+// ── Helper ──────────────────────────────────────────────────────────────
 
-/**
- * Score how well a track matches the query.
- * Heavily favors popularity (originals >> covers) and penalizes junk.
- */
-function scoreTrack(
-  track: SpotifyApi.TrackObjectFull,
-  queryWords: string[]
-): number {
-  const name = track.name.toLowerCase();
-  const artists = track.artists.map((a) => a.name.toLowerCase()).join(" ");
-  const combined = `${name} ${artists}`;
-  let score = 0;
-
-  for (const word of queryWords) {
-    if (name.includes(word)) score += 2;
-    if (artists.includes(word)) score += 1.5;
-  }
-
-  // Popularity is king — originals are almost always 60+ while covers are <30
-  score += (track.popularity / 100) * 5;
-
-  // Penalize covers, karaoke, tributes, etc.
-  if (JUNK_PATTERNS.test(name) || JUNK_PATTERNS.test(combined)) {
-    score -= 10;
-  }
-
-  return score;
+async function getDevice(): Promise<string | null> {
+  const devices = await spotify.getMyDevices();
+  const d = devices.body.devices.find((d) => d.is_active) ?? devices.body.devices[0];
+  return d?.id ?? null;
 }
 
+// ── Tool functions (called by the AI agent) ─────────────────────────────
+
 /**
- * Search Spotify with multiple strategies to handle typos, word order, etc.
- * Returns deduplicated results from all strategies.
+ * Search tracks with a Spotify query string.
+ * Supports filters like: artist:bieber year:2016 genre:pop
  */
-async function searchMultiStrategy(query: string): Promise<SpotifyApi.TrackObjectFull[]> {
-  const words = query.split(/\s+/).filter(Boolean);
-  const seen = new Set<string>();
-  const allTracks: SpotifyApi.TrackObjectFull[] = [];
-
-  const addTracks = (tracks: SpotifyApi.TrackObjectFull[]) => {
-    for (const t of tracks) {
-      if (!seen.has(t.id)) {
-        seen.add(t.id);
-        allTracks.push(t);
-      }
-    }
-  };
-
-  // Strategy 1: plain search (Spotify handles typo correction here)
-  const r1 = await spotify.searchTracks(query, { limit: 10 });
-  addTracks(r1.body.tracks?.items ?? []);
-
-  // Strategy 2: if multiple words, try every split as "artist + track"
-  // e.g. "justin bieber sorry" → track:sorry artist:justin bieber
-  //      "sorry justin bieber" → track:sorry artist:justin bieber
-  if (words.length >= 2) {
-    const searches: ReturnType<typeof spotify.searchTracks>[] = [];
-
-    for (let i = 1; i < words.length; i++) {
-      const part1 = words.slice(0, i).join(" ");
-      const part2 = words.slice(i).join(" ");
-      // Try both orderings: part1=track part2=artist AND part1=artist part2=track
-      searches.push(
-        spotify.searchTracks(`track:${part1} artist:${part2}`, { limit: 5 }),
-        spotify.searchTracks(`track:${part2} artist:${part1}`, { limit: 5 })
-      );
-    }
-
-    const results = await Promise.allSettled(searches);
-    for (const r of results) {
-      if (r.status === "fulfilled") {
-        addTracks(r.value.body.tracks?.items ?? []);
-      }
-    }
-  }
-
-  return allTracks;
-}
-
-export async function playTrack(query: string): Promise<string> {
-  if (!isAuthenticated()) {
-    return `You need to log in to Spotify first.\n\n${getAuthUrl()}`;
-  }
-
-  const queryWords = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-  const tracks = await searchMultiStrategy(query);
-
-  if (tracks.length === 0) {
-    return `Couldn't find a track for "${query}"`;
-  }
-
-  // Pick the best match by scoring each result
-  const scored = tracks.map((t) => ({
+export async function searchTracks(
+  query: string,
+  limit: number = 10
+): Promise<{ id: string; name: string; artist: string; uri: string; popularity: number; year: string }[]> {
+  const r = await spotify.searchTracks(query, { limit });
+  return (r.body.tracks?.items ?? []).map((t) => ({
+    id: t.id,
     name: t.name,
     artist: t.artists.map((a) => a.name).join(", "),
-    score: scoreTrack(t, queryWords),
+    uri: t.uri,
     popularity: t.popularity,
+    year: t.album.release_date?.slice(0, 4) ?? "",
   }));
-  scored.sort((a, b) => b.score - a.score);
-  console.log(
-    `Search for "${query}" — ${tracks.length} results:\n  ` +
-      scored
-        .slice(0, 8)
-        .map((s) => `${s.score.toFixed(1)} (pop:${s.popularity}) | ${s.name} - ${s.artist}`)
-        .join("\n  ")
-  );
-
-  const track = tracks.reduce((best, t) =>
-    scoreTrack(t, queryWords) > scoreTrack(best, queryWords) ? t : best
-  );
-
-  // Start playback
-  try {
-    // First, check for available devices
-    const devices = await spotify.getMyDevices();
-    console.log("Available devices:", JSON.stringify(devices.body.devices, null, 2));
-
-    const activeDevice = devices.body.devices.find((d) => d.is_active) ?? devices.body.devices[0];
-
-    if (!activeDevice) {
-      return "No Spotify devices found. Open Spotify on your phone or computer first.";
-    }
-
-    await spotify.play({ uris: [track.uri], device_id: activeDevice.id! });
-    const artists = track.artists.map((a) => a.name).join(", ");
-    return `Now playing: ${track.name} by ${artists}`;
-  } catch (err: any) {
-    console.error("Playback error:", err.statusCode, err.body || err.message);
-    if (err.statusCode === 404) {
-      return "No active Spotify device found. Open Spotify on your phone or computer first.";
-    }
-    return `Playback error: ${err.body?.error?.message || err.message}`;
-  }
 }
 
 /**
- * Find an artist and play their catalog (shuffled) via their Spotify URI.
+ * Play a list of track URIs. If multiple, they form a queue so "next" works.
  */
-export async function playArtist(query: string): Promise<string> {
-  if (!isAuthenticated()) {
-    return `You need to log in to Spotify first.\n\n${getAuthUrl()}`;
-  }
-
-  const results = await spotify.searchArtists(query, { limit: 5 });
-  const artists = results.body.artists?.items ?? [];
-
-  if (artists.length === 0) {
-    return `Couldn't find an artist for "${query}"`;
-  }
-
-  // Pick the most popular match
-  const artist = artists.reduce((best, a) =>
-    a.popularity > best.popularity ? a : best
-  );
-
-  try {
-    const devices = await spotify.getMyDevices();
-    const activeDevice = devices.body.devices.find((d) => d.is_active) ?? devices.body.devices[0];
-
-    if (!activeDevice) {
-      return "No Spotify devices found. Open Spotify on your phone or computer first.";
-    }
-
-    // Enable shuffle, then play the artist context
-    await spotify.setShuffle(true, { device_id: activeDevice.id! });
-    await spotify.play({
-      context_uri: artist.uri,
-      device_id: activeDevice.id!,
-    });
-
-    return `Now playing: ${artist.name} (shuffled)`;
-  } catch (err: any) {
-    console.error("Artist playback error:", err.statusCode, err.body || err.message);
-    if (err.statusCode === 404) {
-      return "No active Spotify device found. Open Spotify on your phone or computer first.";
-    }
-    return `Playback error: ${err.body?.error?.message || err.message}`;
-  }
+export async function playTracks(uris: string[]): Promise<string> {
+  const deviceId = await getDevice();
+  if (!deviceId) return "No Spotify device found. Open Spotify on your phone or computer first.";
+  await spotify.play({ uris, device_id: deviceId });
+  return "Playing.";
 }
 
+/**
+ * Play an artist's catalog (shuffled).
+ */
+export async function playArtist(artistQuery: string): Promise<string> {
+  const r = await spotify.searchArtists(artistQuery, { limit: 5 });
+  const artists = r.body.artists?.items ?? [];
+  if (artists.length === 0) return `Couldn't find artist "${artistQuery}"`;
+
+  const artist = artists.reduce((best, a) => (a.popularity > best.popularity ? a : best));
+  const deviceId = await getDevice();
+  if (!deviceId) return "No Spotify device found. Open Spotify on your phone or computer first.";
+
+  await spotify.setShuffle(true, { device_id: deviceId });
+  await spotify.play({ context_uri: artist.uri, device_id: deviceId });
+  return `Now playing: ${artist.name} (shuffled)`;
+}
+
+/**
+ * Pause playback.
+ */
 export async function pause(): Promise<string> {
-  if (!isAuthenticated()) return "Not logged in to Spotify.";
   await spotify.pause();
   return "Paused.";
 }
 
+/**
+ * Resume playback.
+ */
 export async function resume(): Promise<string> {
-  if (!isAuthenticated()) return "Not logged in to Spotify.";
   await spotify.play();
   return "Resumed.";
 }
 
+/**
+ * Skip to next track.
+ */
 export async function skip(): Promise<string> {
-  if (!isAuthenticated()) return "Not logged in to Spotify.";
   await spotify.skipToNext();
+  // Small delay for Spotify to update, then show what's playing
+  await new Promise((r) => setTimeout(r, 500));
+  try {
+    const data = await spotify.getMyCurrentPlayingTrack();
+    if (data.body.item && data.body.item.type === "track") {
+      const t = data.body.item;
+      return `Skipped. Now playing: ${t.name} by ${t.artists.map((a) => a.name).join(", ")}`;
+    }
+  } catch {}
   return "Skipped to next track.";
 }
 
+/**
+ * Get currently playing track info.
+ */
 export async function nowPlaying(): Promise<string> {
-  if (!isAuthenticated()) return "Not logged in to Spotify.";
   const data = await spotify.getMyCurrentPlayingTrack();
   if (!data.body.item || data.body.item.type !== "track") {
     return "Nothing is playing right now.";
   }
-  const track = data.body.item;
-  const artists = track.artists.map((a) => a.name).join(", ");
-  return `Currently playing: ${track.name} by ${artists}`;
+  const t = data.body.item;
+  return `Currently playing: ${t.name} by ${t.artists.map((a) => a.name).join(", ")}`;
 }
