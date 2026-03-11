@@ -1,4 +1,5 @@
 import SpotifyWebApi from "spotify-web-api-node";
+import { join } from "path";
 
 const spotify = new SpotifyWebApi({
   clientId: process.env.SPOTIFY_CLIENT_ID,
@@ -17,6 +18,50 @@ const SCOPES = [
   "user-read-recently-played",
 ];
 
+// ── Token persistence ────────────────────────────────────────────────────
+
+const TOKEN_PATH = join(import.meta.dir, "..", ".tokens.json");
+
+interface StoredTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+async function saveTokens(accessToken: string, refreshToken: string) {
+  await Bun.write(TOKEN_PATH, JSON.stringify({ accessToken, refreshToken }));
+}
+
+async function loadTokens(): Promise<StoredTokens | null> {
+  try {
+    const file = Bun.file(TOKEN_PATH);
+    if (!(await file.exists())) return null;
+    return await file.json();
+  } catch {
+    return null;
+  }
+}
+
+// Try to restore tokens on startup
+(async () => {
+  const tokens = await loadTokens();
+  if (tokens) {
+    spotify.setAccessToken(tokens.accessToken);
+    spotify.setRefreshToken(tokens.refreshToken);
+    // Immediately refresh to get a fresh access token
+    try {
+      const data = await spotify.refreshAccessToken();
+      spotify.setAccessToken(data.body.access_token);
+      await saveTokens(data.body.access_token, tokens.refreshToken);
+      scheduleRefresh(data.body.expires_in);
+      console.log("Spotify: restored session from saved tokens");
+    } catch (err) {
+      console.log("Spotify: saved tokens expired, need to /login again");
+    }
+  }
+})();
+
+// ── Auth ─────────────────────────────────────────────────────────────────
+
 export function getAuthUrl(state: string = "auth"): string {
   const params = new URLSearchParams({
     client_id: process.env.SPOTIFY_CLIENT_ID!,
@@ -32,6 +77,7 @@ export async function handleCallback(code: string) {
   const data = await spotify.authorizationCodeGrant(code);
   spotify.setAccessToken(data.body.access_token);
   spotify.setRefreshToken(data.body.refresh_token);
+  await saveTokens(data.body.access_token, data.body.refresh_token);
   scheduleRefresh(data.body.expires_in);
 }
 
@@ -40,6 +86,8 @@ function scheduleRefresh(expiresIn: number) {
     try {
       const data = await spotify.refreshAccessToken();
       spotify.setAccessToken(data.body.access_token);
+      const refreshToken = spotify.getRefreshToken();
+      if (refreshToken) await saveTokens(data.body.access_token, refreshToken);
       scheduleRefresh(data.body.expires_in);
     } catch (err) {
       console.error("Failed to refresh Spotify token:", err);
@@ -52,6 +100,18 @@ export function isAuthenticated(): boolean {
 }
 
 // ── Helper ──────────────────────────────────────────────────────────────
+
+function friendlyError(err: any): string {
+  const reason = err?.body?.error?.reason ?? "";
+  const message = err?.body?.error?.message ?? err?.message ?? "";
+  if (reason === "NO_ACTIVE_DEVICE" || message.includes("No active device"))
+    return "📱 No active Spotify device found. Open Spotify on your phone or computer first.";
+  if (err?.code === "ECONNREFUSED")
+    return "📡 Couldn't reach Spotify. Check your internet connection.";
+  if (reason === "PREMIUM_REQUIRED")
+    return "⭐ This feature requires Spotify Premium.";
+  return `😅 Spotify error: ${message || "something went wrong"}`;
+}
 
 async function getDevice(): Promise<string | null> {
   const devices = await spotify.getMyDevices();
@@ -198,32 +258,53 @@ export async function playAlbum(query: string): Promise<string> {
 }
 
 export async function pause(): Promise<string> {
-  await spotify.pause();
-  return "⏸ Paused.";
+  try {
+    await spotify.pause();
+    return "⏸ Paused.";
+  } catch (err) {
+    return friendlyError(err);
+  }
 }
 
 export async function resume(): Promise<string> {
-  await spotify.play();
-  return "▶️ Resumed!";
+  try {
+    await spotify.play();
+    return "▶️ Resumed!";
+  } catch (err) {
+    return friendlyError(err);
+  }
 }
 
 export async function shuffle(on: boolean): Promise<string> {
-  const deviceId = await getDevice();
-  if (!deviceId) return "📱 No Spotify device found.";
-  await spotify.setShuffle(on, { device_id: deviceId });
-  return on ? "🔀 Shuffle is *on*" : "➡️ Shuffle is *off*";
+  try {
+    const deviceId = await getDevice();
+    if (!deviceId) return "📱 No Spotify device found.";
+    await spotify.setShuffle(on, { device_id: deviceId });
+    return on ? "🔀 Shuffle is *on*" : "➡️ Shuffle is *off*";
+  } catch (err) {
+    return friendlyError(err);
+  }
 }
 
 export async function repeat(mode: "off" | "track" | "context"): Promise<string> {
-  const deviceId = await getDevice();
-  if (!deviceId) return "📱 No Spotify device found.";
-  await spotify.setRepeat(mode, { device_id: deviceId });
-  const labels = { off: "off", track: "loop this track 🔂", context: "loop all 🔁" };
-  return `🔁 Loop: *${labels[mode]}*`;
+  try {
+    const deviceId = await getDevice();
+    if (!deviceId) return "📱 No Spotify device found.";
+    await spotify.setRepeat(mode, { device_id: deviceId });
+    const labels = { off: "off", track: "loop this track 🔂", context: "loop all 🔁" };
+    return `🔁 Loop: *${labels[mode]}*`;
+  } catch (err) {
+    return friendlyError(err);
+  }
 }
 
-export async function previous(): Promise<void> {
-  await spotify.skipToPrevious();
+export async function previous(): Promise<string> {
+  try {
+    await spotify.skipToPrevious();
+    return "⏮ Previous.";
+  } catch (err) {
+    return friendlyError(err);
+  }
 }
 
 export interface PlayerState {
@@ -269,16 +350,20 @@ export async function getPlayerState(): Promise<PlayerState | null> {
 }
 
 export async function skip(): Promise<string> {
-  await spotify.skipToNext();
-  await new Promise((r) => setTimeout(r, 500));
   try {
-    const data = await spotify.getMyCurrentPlayingTrack();
-    if (data.body.item && data.body.item.type === "track") {
-      const t = data.body.item;
-      return `⏭ *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
-    }
-  } catch {}
-  return "⏭ Skipped!";
+    await spotify.skipToNext();
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      const data = await spotify.getMyCurrentPlayingTrack();
+      if (data.body.item && data.body.item.type === "track") {
+        const t = data.body.item;
+        return `⏭ *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
+      }
+    } catch {}
+    return "⏭ Skipped!";
+  } catch (err) {
+    return friendlyError(err);
+  }
 }
 
 function formatDuration(ms: number): string {
@@ -288,27 +373,31 @@ function formatDuration(ms: number): string {
 }
 
 export async function nowPlaying(): Promise<string> {
-  const data = await spotify.getMyCurrentPlayingTrack();
-  if (!data.body.item || data.body.item.type !== "track") {
-    return "🔇 Nothing is playing right now.";
+  try {
+    const data = await spotify.getMyCurrentPlayingTrack();
+    if (!data.body.item || data.body.item.type !== "track") {
+      return "🔇 Nothing is playing right now.";
+    }
+    const t = data.body.item;
+    const artists = t.artists.map((a) => a.name).join(", ");
+    const album = t.album.name;
+    const year = t.album.release_date?.slice(0, 4) ?? "";
+    const progress = formatDuration(data.body.progress_ms ?? 0);
+    const duration = formatDuration(t.duration_ms);
+    const url = t.external_urls.spotify;
+
+    const lines = [
+      `🎧 Song: *${t.name}*`,
+      `🎤 Artist: ${artists}`,
+      `💿 Album: ${album} (${year})`,
+      `⏱ Progress: ${progress} / ${duration}`,
+      `🔗 [Open in Spotify](${url})`,
+    ];
+
+    return lines.join("\n");
+  } catch (err) {
+    return friendlyError(err);
   }
-  const t = data.body.item;
-  const artists = t.artists.map((a) => a.name).join(", ");
-  const album = t.album.name;
-  const year = t.album.release_date?.slice(0, 4) ?? "";
-  const progress = formatDuration(data.body.progress_ms ?? 0);
-  const duration = formatDuration(t.duration_ms);
-  const url = t.external_urls.spotify;
-
-  const lines = [
-    `🎧 Song: *${t.name}*`,
-    `🎤 Artist: ${artists}`,
-    `💿 Album: ${album} (${year})`,
-    `⏱ Progress: ${progress} / ${duration}`,
-    `🔗 [Open in Spotify](${url})`,
-  ];
-
-  return lines.join("\n");
 }
 
 export async function getLyrics(): Promise<string> {

@@ -1,5 +1,7 @@
 # splintz
 
+> I don't have the money to buy a Mac Mini to run [OpenClaw](https://github.com/nicholasgasior/openclaw), so I built this in the meantime 😔
+
 A Telegram bot that controls your Spotify. Say "play Shape of You" and it plays on your active Spotify device.
 
 ## Features
