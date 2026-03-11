@@ -13,8 +13,9 @@ A Telegram bot that controls your Spotify. Say "play Shape of You" and it plays 
 - **Now playing** — track info, lyrics, queue, recently played
 - **Artist info** — followers, genres, top tracks
 - **Interactive player** — Telegram Mini App with live controls
-- **Smart mode** — optional AI powered by Google Gemini or Claude
-- **Private** — runs on your machine, accessible via Tailscale
+- **Two modes** — Smart (AI-powered) or Default (simple commands)
+- **Persistent auth** — Spotify tokens saved to disk, survives restarts
+- **Self-hostable** — deploy with Docker on any server
 
 ## Setup
 
@@ -52,27 +53,47 @@ bun run src/index.ts
 
 Then open your bot on Telegram and use `/login` to connect Spotify.
 
+## Deploy
+
+### Docker
+
+```bash
+docker build -t splintz .
+docker run -d --env-file .env -p 8888:8888 splintz
+```
+
+### Dokploy / Self-hosted
+
+1. Connect your GitHub repo
+2. Build type: Dockerfile
+3. Set env vars and domain
+4. Add `https://yourdomain.com/callback` as a Spotify redirect URI
+5. Deploy
+
+### HTTPS (required for Mini App player)
+
+Use [Tailscale](https://tailscale.com), Cloudflare Tunnel, or a reverse proxy:
+
+```bash
+# Tailscale
+tailscale serve --bg 8888
+```
+
+```env
+BASE_URL=https://your-domain.com
+WEBAPP_URL=https://your-domain.com/app
+```
+
 ## Optional
 
-**AI mode** — set one of these in `.env` for natural language control:
+**AI mode** — set one of these for natural language control:
 
 ```env
 GOOGLE_API_KEY=           # from https://aistudio.google.com/apikeys
 ANTHROPIC_API_KEY=        # from https://console.anthropic.com
 ```
 
-**Mini App player** — requires HTTPS. Use [Tailscale](https://tailscale.com), Cloudflare Tunnel, or similar:
-
-```bash
-tailscale serve --bg 8888
-```
-
-Then set in `.env`:
-
-```env
-BASE_URL=https://your-machine.tailnet.ts.net
-WEBAPP_URL=https://your-machine.tailnet.ts.net/app
-```
+Users can switch between Smart and Default mode anytime with `/mode`.
 
 ## Commands
 
@@ -91,6 +112,7 @@ WEBAPP_URL=https://your-machine.tailnet.ts.net/app
 | `playlists` | List your playlists |
 | `create playlist X` | Create a playlist |
 | `add this to X` | Add current song to playlist |
+| `remove from X` | Remove current song from playlist |
 | `artist` | Info about current artist |
 | `this playlist` | Info about current playlist |
 | `player` / `hide` | Show/hide Mini App player |
@@ -103,6 +125,7 @@ WEBAPP_URL=https://your-machine.tailnet.ts.net/app
 - [grammy](https://grammy.dev) — Telegram bot framework
 - [Hono](https://hono.dev) — HTTP server
 - [spotify-web-api-node](https://github.com/thelinmichael/spotify-web-api-node) — Spotify API
+- [Google GenAI](https://ai.google.dev) / [Anthropic](https://anthropic.com) — optional AI
 
 ## License
 
