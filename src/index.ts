@@ -1,4 +1,14 @@
 import { serve } from "bun";
+
+// ── Env validation ───────────────────────────────────────────────────────
+const required = ["TELEGRAM_BOT_TOKEN", "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"];
+const missing = required.filter((k) => !process.env[k]);
+if (missing.length > 0) {
+  console.error(`Missing required env vars: ${missing.join(", ")}`);
+  console.error("Copy .env.example to .env and fill in your credentials.");
+  process.exit(1);
+}
+
 import bot from "./telegram";
 import app from "./server";
 import { setBotApi } from "./server";

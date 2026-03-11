@@ -1,5 +1,8 @@
 # splintz
 
+[![CI](https://github.com/amanharshx/splintz/actions/workflows/ci.yml/badge.svg)](https://github.com/amanharshx/splintz/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 > I don't have the money to buy a Mac Mini to run [OpenClaw](https://github.com/nicholasgasior/openclaw), so I built this in the meantime 😔
 
 A Telegram bot that controls your Spotify. Say "play Shape of You" and it plays on your active Spotify device.
