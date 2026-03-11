@@ -154,6 +154,12 @@ bot.callbackQuery("mode:ai", async (ctx) => {
     { parse_mode: "Markdown", reply_markup: keyboard }
   );
   await ctx.answerCallbackQuery("🧠 Switched to Smart mode");
+  await ctx.reply(
+    "🧠 *Smart mode activated!*\n\n" +
+    "Just talk to me like a friend — I'll understand what you want.\n\n" +
+    '_Try: "play some chill songs" or "what\'s trending right now?"_',
+    { parse_mode: "Markdown" }
+  );
 });
 
 bot.callbackQuery("mode:regular", async (ctx) => {
@@ -172,6 +178,13 @@ bot.callbackQuery("mode:regular", async (ctx) => {
     { parse_mode: "Markdown", reply_markup: keyboard }
   );
   await ctx.answerCallbackQuery("📋 Switched to Default mode");
+  await ctx.reply(
+    "📋 *Default mode activated!*\n\n" +
+    "Use simple commands to control your music.\n\n" +
+    '_Try: "play Shape of You" or "playlists" or "queue"_\n\n' +
+    "Type /help to see all commands.",
+    { parse_mode: "Markdown" }
+  );
 });
 
 // ── Player ──────────────────────────────────────────────────────────────
