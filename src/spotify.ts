@@ -201,20 +201,14 @@ export async function getMyPlaylists(page: number = 0): Promise<{ text: string; 
  * Play a user's playlist by name (fuzzy match).
  */
 export async function playMyPlaylist(query: string): Promise<string> {
-  const data = await spotify.getUserPlaylists({ limit: 50 });
-  const playlists = data.body.items;
-  if (playlists.length === 0) return "📋 You don't have any playlists.";
-
-  const lower = query.toLowerCase();
-
-  // Try exact match first, then includes
-  const match =
-    playlists.find((p) => p.name.toLowerCase() === lower) ??
-    playlists.find((p) => p.name.toLowerCase().includes(lower));
+  const match = await findPlaylist(query);
 
   if (!match) {
-    const names = playlists.slice(0, 8).map((p) => `  • ${p.name}`).join("\n");
-    return `😕 Couldn't find a playlist matching "${query}"\n\nYour playlists:\n${names}`;
+    const data = await spotify.getUserPlaylists({ limit: 50 });
+    const names = data.body.items.slice(0, 8).map((p) => `  • ${p.name}`).join("\n");
+    return data.body.items.length === 0
+      ? "📋 You don't have any playlists."
+      : `😕 Couldn't find a playlist matching "${query}"\n\nYour playlists:\n${names}`;
   }
 
   const deviceId = await getDevice();
@@ -222,7 +216,7 @@ export async function playMyPlaylist(query: string): Promise<string> {
 
   await spotify.setShuffle(true, { device_id: deviceId });
   await spotify.play({ context_uri: match.uri, device_id: deviceId });
-  return `🎶 Now playing: *${match.name}* (${match.tracks.total} tracks, shuffled)`;
+  return `🎶 Now playing: *${match.name}* (${match.totalTracks} tracks, shuffled)`;
 }
 
 /**
@@ -642,7 +636,7 @@ export async function removeCurrentFromPlaylist(playlistName: string): Promise<s
 /**
  * Fuzzy-find a user playlist by name.
  */
-async function findPlaylist(query: string): Promise<{ id: string; name: string } | null> {
+async function findPlaylist(query: string): Promise<{ id: string; name: string; uri: string; totalTracks: number } | null> {
   const data = await spotify.getUserPlaylists({ limit: 50 });
   const playlists = data.body.items;
   const lower = query.toLowerCase();
@@ -651,5 +645,5 @@ async function findPlaylist(query: string): Promise<{ id: string; name: string }
     playlists.find((p) => p.name.toLowerCase() === lower) ??
     playlists.find((p) => p.name.toLowerCase().includes(lower));
 
-  return match ? { id: match.id, name: match.name } : null;
+  return match ? { id: match.id, name: match.name, uri: match.uri, totalTracks: match.tracks.total } : null;
 }
