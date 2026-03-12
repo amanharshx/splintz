@@ -10,6 +10,7 @@ const spotify = new SpotifyWebApi({
 const TOKEN_REFRESH_BUFFER_SECS = 60;
 const TELEGRAM_MSG_LIMIT = 4096;
 const PLAYLIST_PAGE_SIZE = 10;
+const NO_DEVICE_MSG = "📱 No Spotify device found. Open Spotify on your phone or computer first.";
 
 const SCOPES = [
   "user-modify-playback-state",
@@ -109,7 +110,7 @@ function friendlyError(err: any): string {
   const reason = err?.body?.error?.reason ?? "";
   const message = err?.body?.error?.message ?? err?.message ?? "";
   if (reason === "NO_ACTIVE_DEVICE" || message.includes("No active device"))
-    return "📱 No active Spotify device found. Open Spotify on your phone or computer first.";
+    return NO_DEVICE_MSG;
   if (err?.code === "ECONNREFUSED")
     return "📡 Couldn't reach Spotify. Check your internet connection.";
   if (reason === "PREMIUM_REQUIRED")
@@ -149,7 +150,7 @@ export async function searchTracks(
  */
 export async function playTracks(uris: string[]): Promise<string> {
   const deviceId = await getDevice();
-  if (!deviceId) return "No Spotify device found. Open Spotify on your phone or computer first.";
+  if (!deviceId) return NO_DEVICE_MSG;
 
   // Start playback with the first track specified via offset
   await spotify.play({
@@ -212,7 +213,7 @@ export async function playMyPlaylist(query: string): Promise<string> {
   }
 
   const deviceId = await getDevice();
-  if (!deviceId) return "📱 No Spotify device found. Open Spotify first.";
+  if (!deviceId) return NO_DEVICE_MSG;
 
   await spotify.setShuffle(true, { device_id: deviceId });
   await spotify.play({ context_uri: match.uri, device_id: deviceId });
@@ -229,7 +230,7 @@ export async function playArtist(artistQuery: string): Promise<string> {
 
   const artist = artists.reduce((best, a) => (a.popularity > best.popularity ? a : best));
   const deviceId = await getDevice();
-  if (!deviceId) return "📱 No Spotify device found. Open Spotify on your phone or computer first.";
+  if (!deviceId) return NO_DEVICE_MSG;
 
   await spotify.setShuffle(true, { device_id: deviceId });
   await spotify.play({ context_uri: artist.uri, device_id: deviceId });
@@ -247,7 +248,7 @@ export async function playAlbum(query: string): Promise<string> {
   // Pick the most popular / best match
   const album = albums[0]!;
   const deviceId = await getDevice();
-  if (!deviceId) return "📱 No Spotify device found. Open Spotify on your phone or computer first.";
+  if (!deviceId) return NO_DEVICE_MSG;
 
   await spotify.setShuffle(false, { device_id: deviceId });
   await spotify.play({ context_uri: album.uri, device_id: deviceId });
@@ -275,7 +276,7 @@ export async function resume(): Promise<string> {
 export async function shuffle(on: boolean): Promise<string> {
   try {
     const deviceId = await getDevice();
-    if (!deviceId) return "📱 No Spotify device found.";
+    if (!deviceId) return NO_DEVICE_MSG;
     await spotify.setShuffle(on, { device_id: deviceId });
     return on ? "🔀 Shuffle is *on*" : "➡️ Shuffle is *off*";
   } catch (err) {
@@ -286,7 +287,7 @@ export async function shuffle(on: boolean): Promise<string> {
 export async function repeat(mode: "off" | "track" | "context"): Promise<string> {
   try {
     const deviceId = await getDevice();
-    if (!deviceId) return "📱 No Spotify device found.";
+    if (!deviceId) return NO_DEVICE_MSG;
     await spotify.setRepeat(mode, { device_id: deviceId });
     const labels = { off: "off", track: "loop this track 🔂", context: "loop all 🔁" };
     return `🔁 Loop: *${labels[mode]}*`;
