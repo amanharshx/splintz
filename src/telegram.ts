@@ -114,7 +114,7 @@ const HELP_TEXT =
   "  `resume` / `play` — resume playback\n" +
   "  `next` / `skip` — skip to next track\n" +
   "  `shuffle on` / `shuffle off` — toggle shuffle\n" +
-  "  `loop` / `loop one` / `loop off`\n\n" +
+  "  `loop` / `loop one` / `loop all` / `loop off`\n\n" +
   "*Info:*\n" +
   "  `player` — show music player panel\n" +
   "  `hide` — hide the player panel\n" +
@@ -408,6 +408,14 @@ async function handleRegularMode(
     const current = state?.repeat ?? "off";
     const next = current === "off" ? "context" : current === "context" ? "track" : "off";
     return void (await ctx.reply(await repeat(next), { parse_mode: "Markdown" }));
+  }
+
+  if (lower === "loop one" || lower === "repeat one" || lower === "loop track" || lower === "repeat track") {
+    return void (await ctx.reply(await repeat("track"), { parse_mode: "Markdown" }));
+  }
+
+  if (lower === "loop all" || lower === "repeat all") {
+    return void (await ctx.reply(await repeat("context"), { parse_mode: "Markdown" }));
   }
 
   if (lower === "loop off" || lower === "repeat off") {
