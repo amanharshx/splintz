@@ -17,8 +17,13 @@ export function setBotApi(api: Api) {
 
 const app = new Hono();
 
-// CORS for API endpoints
-app.use("/api/*", cors());
+// CORS for API endpoints — restrict to own origin
+function getOrigin(url: string | undefined): string | null {
+  if (!url) return null;
+  try { return new URL(url).origin; } catch { return null; }
+}
+const allowedOrigin = getOrigin(process.env.WEBAPP_URL) ?? getOrigin(process.env.BASE_URL) ?? "*";
+app.use("/api/*", cors({ origin: allowedOrigin }));
 
 // Auth middleware — require Bearer token for all API calls
 app.use("/api/*", async (c, next) => {
