@@ -62,7 +62,7 @@ async function loadTokens(): Promise<StoredTokens | null> {
       console.log("Spotify: saved tokens expired, need to /login again");
     }
   }
-})().catch((err) => console.error("Failed to restore Spotify session:", err));
+})().catch((err) => console.error("Failed to restore Spotify session:", err instanceof Error ? err.message : "unknown error"));
 
 // ── Auth ─────────────────────────────────────────────────────────────────
 
@@ -94,7 +94,7 @@ function scheduleRefresh(expiresIn: number) {
       if (refreshToken) await saveTokens(data.body.access_token, refreshToken);
       scheduleRefresh(data.body.expires_in);
     } catch (err) {
-      console.error("Failed to refresh Spotify token:", err);
+      console.error("Failed to refresh Spotify token:", err instanceof Error ? err.message : "unknown error");
     }
   }, (expiresIn - TOKEN_REFRESH_BUFFER_SECS) * 1000);
 }
@@ -162,7 +162,7 @@ export async function playTracks(uris: string[]): Promise<string> {
   try {
     await spotify.setShuffle(false, { device_id: deviceId });
   } catch (err) {
-    console.error("Failed to disable shuffle:", err);
+    console.error("Failed to disable shuffle:", err instanceof Error ? err.message : "unknown error");
   }
 
   return "Playing.";
@@ -348,7 +348,7 @@ export async function getPlayerState(): Promise<PlayerState | null> {
       repeat: data.body.repeat_state as "off" | "track" | "context",
     };
   } catch (err) {
-    console.warn("Failed to get player state:", err);
+    console.warn("Failed to get player state:", err instanceof Error ? err.message : "unknown error");
     return null;
   }
 }
@@ -364,7 +364,7 @@ export async function skip(): Promise<string> {
         return `⏭ *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
       }
     } catch (err) {
-      console.warn("Failed to get current track after skip:", err);
+      console.warn("Failed to get current track after skip:", err instanceof Error ? err.message : "unknown error");
     }
     return "⏭ Skipped!";
   } catch (err) {
