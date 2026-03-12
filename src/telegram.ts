@@ -711,8 +711,8 @@ async function handleRegularMode(
   });
 
   const result = await playTracks(uris);
-  if (result.startsWith("No Spotify")) {
-    return void (await ctx.reply(`📱 ${result}`));
+  if (result.includes("No Spotify device")) {
+    return void (await ctx.reply(result));
   }
 
   await new Promise((r) => setTimeout(r, 300));
