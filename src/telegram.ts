@@ -298,7 +298,7 @@ bot.callbackQuery("player:shuffle", async (ctx) => {
 
 bot.callbackQuery("player:repeat", async (ctx) => {
   const state = await getPlayerState();
-  const next = state?.repeat === "off" ? "context" : state?.repeat === "context" ? "track" : "off";
+  const next = nextRepeatMode((state?.repeat ?? "off") as "off" | "context" | "track");
   await repeat(next);
   const labels = { off: "🔁 Loop off", context: "🔁 Loop all", track: "🔂 Loop one" };
   await ctx.answerCallbackQuery(labels[next]);
@@ -345,6 +345,10 @@ async function handleAiMode(
 }
 
 // ── Regular mode ────────────────────────────────────────────────────────
+
+function nextRepeatMode(current: "off" | "context" | "track"): "off" | "context" | "track" {
+  return current === "off" ? "context" : current === "context" ? "track" : "off";
+}
 
 const JUNK_PATTERNS =
   /\b(cover|karaoke|tribute|instrumental|8.?bit|lullaby|music\s*box)\b/i;
@@ -405,8 +409,7 @@ async function handleRegularMode(
   if (lower === "loop" || lower === "repeat") {
     // Cycle: off → repeat all → repeat one → off (like Spotify's button)
     const state = await getPlayerState();
-    const current = state?.repeat ?? "off";
-    const next = current === "off" ? "context" : current === "context" ? "track" : "off";
+    const next = nextRepeatMode((state?.repeat ?? "off") as "off" | "context" | "track");
     return void (await ctx.reply(await repeat(next), { parse_mode: "Markdown" }));
   }
 
