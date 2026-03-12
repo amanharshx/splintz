@@ -135,7 +135,10 @@ app.post("/api/player/shuffle", async (c) => {
 });
 
 app.post("/api/player/repeat", async (c) => {
-  const mode = (c.req.query("mode") ?? "off") as "off" | "track" | "context";
+  const mode = c.req.query("mode") ?? "off";
+  if (mode !== "off" && mode !== "track" && mode !== "context") {
+    return c.json({ ok: false, error: "Invalid mode. Must be off, track, or context." }, 400);
+  }
   const result = await repeat(mode);
   return c.json({ ok: true, repeat: mode, message: result });
 });
