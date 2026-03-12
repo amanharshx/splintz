@@ -651,7 +651,8 @@ async function handleRegularMode(
 
   if (words.length >= 2) {
     const extraSearches: Promise<typeof allTracks>[] = [];
-    for (let i = 1; i < words.length; i++) {
+    const maxSplits = Math.min(words.length - 1, 2);
+    for (let i = 1; i <= maxSplits; i++) {
       const part1 = words.slice(0, i).join(" ");
       const part2 = words.slice(i).join(" ");
       extraSearches.push(
