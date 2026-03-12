@@ -414,7 +414,15 @@
 
     async function apiCall(endpoint, method = 'POST') {
       try {
-        const res = await fetch(`${API_BASE}/api/player/${endpoint}`, { method });
+        const headers = {};
+        if (window.__API_TOKEN__) {
+          headers['Authorization'] = `Bearer ${window.__API_TOKEN__}`;
+        }
+        const res = await fetch(`${API_BASE}/api/player/${endpoint}`, { method, headers });
+        if (res.status === 401) {
+          console.error('API auth failed — reload the app');
+          return null;
+        }
         return await res.json();
       } catch (err) {
         console.error('API error:', err);

@@ -1,4 +1,5 @@
-import { Bot, InlineKeyboard, Keyboard } from "grammy";
+import { Bot, InlineKeyboard, Keyboard, type Context } from "grammy";
+import { TTLMap } from "./ttl-map.ts";
 import {
   getAuthUrl,
   isAuthenticated,
@@ -25,7 +26,6 @@ import {
   addCurrentToPlaylist,
   addSongToPlaylist,
   removeCurrentFromPlaylist,
-  type PlayerState,
 } from "./spotify";
 import { isAiEnabled, aiProvider, chat } from "./ai";
 import { pendingAuth } from "./state";
@@ -33,8 +33,13 @@ import crypto from "crypto";
 
 const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
 
-// Per-user mode: "ai" or "regular". Defaults to "ai" if AI is available.
-const userModes = new Map<number, "ai" | "regular">();
+const MAX_MESSAGE_LENGTH = 1000;
+
+// Per-user mode with 30-day TTL and 10k cap
+const userModes = new TTLMap<number, "ai" | "regular">({
+  maxSize: 10_000,
+  ttlMs: 30 * 24 * 60 * 60 * 1000,
+});
 
 function getUserMode(userId: number): "ai" | "regular" {
   return userModes.get(userId) ?? "regular";
@@ -102,7 +107,6 @@ bot.command("help", (ctx) =>
 bot.command("login", (ctx) => {
   const state = crypto.randomUUID();
   pendingAuth.set(state, ctx.chat.id);
-  setTimeout(() => pendingAuth.delete(state), 5 * 60 * 1000);
 
   const url = getAuthUrl(state);
   const keyboard = new InlineKeyboard().url("🔗 Connect Spotify", url);
@@ -189,7 +193,7 @@ bot.callbackQuery("mode:regular", async (ctx) => {
 
 // ── Player ──────────────────────────────────────────────────────────────
 
-async function sendPlayer(ctx: any): Promise<void> {
+async function sendPlayer(ctx: Context): Promise<void> {
   const state = await getPlayerState();
 
   if (WEBAPP_URL) {
@@ -281,7 +285,7 @@ bot.callbackQuery(/^playlists:(\d+)$/, async (ctx) => {
 if (WEBAPP_URL) {
   bot.api.setChatMenuButton({
     menu_button: { type: "default" },
-  }).catch(() => {});
+  }).catch((err) => console.warn("Failed to set menu button:", err));
 }
 
 // ── Per-user queue tracking ─────────────────────────────────────────────
@@ -291,12 +295,15 @@ interface QueueState {
   currentIndex: number;
 }
 
-const userQueues = new Map<number, QueueState>();
+const userQueues = new TTLMap<number, QueueState>({
+  maxSize: 5_000,
+  ttlMs: 24 * 60 * 60 * 1000, // 24h
+});
 
 // ── AI mode ─────────────────────────────────────────────────────────────
 
 async function handleAiMode(
-  ctx: any,
+  ctx: Context,
   userId: number,
   text: string
 ): Promise<void> {
@@ -336,7 +343,7 @@ function scoreTrack(
 }
 
 async function handleRegularMode(
-  ctx: any,
+  ctx: Context,
   userId: number,
   text: string
 ): Promise<void> {
@@ -651,15 +658,7 @@ async function handleRegularMode(
     .slice(0, 10);
   const uris = topTracks.map((t) => t.uri);
 
-  console.log(
-    `Playing "${query}" — queuing ${uris.length} tracks:\n  ` +
-      topTracks
-        .map(
-          (s) =>
-            `${s.score.toFixed(1)} (pop:${s.popularity}) | ${s.name} - ${s.artist}`
-        )
-        .join("\n  ")
-  );
+  console.log(`Playing "${query.slice(0, 80)}" — queuing ${uris.length} tracks`);
 
   userQueues.set(userId, {
     tracks: topTracks.map((t) => ({
@@ -688,7 +687,12 @@ bot.on("message:text", async (ctx) => {
 
   const userId = ctx.from.id;
   const text = ctx.message.text;
-  console.log(`[${userId}] ${text}`);
+
+  if (text.length > MAX_MESSAGE_LENGTH) {
+    return ctx.reply("Message too long. Try a shorter command.");
+  }
+
+  console.log(`[${userId}] ${text.slice(0, 100)}${text.length > 100 ? "..." : ""}`);
 
   try {
     if (getUserMode(userId) === "ai") {

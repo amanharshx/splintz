@@ -9,6 +9,11 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
+if (!process.env.GOOGLE_API_KEY && !process.env.ANTHROPIC_API_KEY) {
+  console.warn("Warning: No AI provider configured. Smart mode will be unavailable.");
+  console.warn("Set GOOGLE_API_KEY or ANTHROPIC_API_KEY in .env to enable it.");
+}
+
 import bot from "./telegram";
 import app from "./server";
 import { setBotApi } from "./server";

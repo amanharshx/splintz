@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { GoogleGenAI, Content, FunctionDeclaration, Type } from "@google/genai";
+import type { GoogleGenAI, Content, FunctionDeclaration } from "@google/genai";
+import { TTLMap } from "./ttl-map.ts";
 import {
   searchTracks,
   playTracks,
@@ -9,6 +10,15 @@ import {
   skip,
   nowPlaying,
 } from "./spotify";
+
+// ── Constants ─────────────────────────────────────────────────────────────
+
+const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514";
+const GEMINI_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+const MAX_HISTORY = 20;
+const MAX_AI_TOKENS = 1024;
+const CONVERSATION_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_CONVERSATIONS = 1000;
 
 // ── Provider detection ───────────────────────────────────────────────────
 
@@ -75,6 +85,7 @@ async function executeTool(
         return `Unknown tool: ${name}`;
     }
   } catch (err: any) {
+    console.error(`Tool ${name} failed:`, err);
     return `Error: ${err.message}`;
   }
 }
@@ -165,15 +176,19 @@ const anthropicTools: Anthropic.Tool[] = [
   },
 ];
 
-const anthropicConversations = new Map<number, Anthropic.MessageParam[]>();
+const anthropicConversations = new TTLMap<number, Anthropic.MessageParam[]>({
+  maxSize: MAX_CONVERSATIONS,
+  ttlMs: CONVERSATION_TTL_MS,
+});
 
 function getAnthropicHistory(userId: number): Anthropic.MessageParam[] {
-  if (!anthropicConversations.has(userId)) {
-    anthropicConversations.set(userId, []);
+  let history = anthropicConversations.get(userId);
+  if (!history) {
+    history = [];
+    anthropicConversations.set(userId, history);
   }
-  const history = anthropicConversations.get(userId)!;
-  if (history.length > 20) {
-    history.splice(0, history.length - 20);
+  if (history.length > MAX_HISTORY) {
+    history.splice(0, history.length - MAX_HISTORY);
   }
   return history;
 }
@@ -188,8 +203,8 @@ async function chatAnthropic(userId: number, message: string): Promise<string> {
 
   while (true) {
     response = await anthropic.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 1024,
+      model: ANTHROPIC_MODEL,
+      max_tokens: MAX_AI_TOKENS,
       system: SYSTEM_PROMPT,
       tools: anthropicTools,
       messages,
@@ -205,7 +220,7 @@ async function chatAnthropic(userId: number, message: string): Promise<string> {
 
     const toolResults: Anthropic.ToolResultBlockParam[] = [];
     for (const tool of toolBlocks) {
-      console.log(`[Claude] Tool: ${tool.name}(${JSON.stringify(tool.input)})`);
+      console.log(`[Claude] Tool: ${tool.name}(${JSON.stringify(tool.input).slice(0, 200)})`);
       const result = await executeTool(tool.name, tool.input as Record<string, any>);
       console.log(`[Claude] Result: ${result.slice(0, 200)}`);
       toolResults.push({
@@ -314,15 +329,19 @@ function getGeminiTools(): FunctionDeclaration[] {
   ];
 }
 
-const geminiConversations = new Map<number, Content[]>();
+const geminiConversations = new TTLMap<number, Content[]>({
+  maxSize: MAX_CONVERSATIONS,
+  ttlMs: CONVERSATION_TTL_MS,
+});
 
 function getGeminiHistory(userId: number): Content[] {
-  if (!geminiConversations.has(userId)) {
-    geminiConversations.set(userId, []);
+  let history = geminiConversations.get(userId);
+  if (!history) {
+    history = [];
+    geminiConversations.set(userId, history);
   }
-  const history = geminiConversations.get(userId)!;
-  if (history.length > 20) {
-    history.splice(0, history.length - 20);
+  if (history.length > MAX_HISTORY) {
+    history.splice(0, history.length - MAX_HISTORY);
   }
   return history;
 }
@@ -337,7 +356,7 @@ async function chatGemini(userId: number, message: string): Promise<string> {
 
   while (true) {
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: GEMINI_MODEL,
       contents,
       config: {
         systemInstruction: SYSTEM_PROMPT,
@@ -362,7 +381,7 @@ async function chatGemini(userId: number, message: string): Promise<string> {
     // Execute tools and add results
     const resultParts: any[] = [];
     for (const fc of functionCalls) {
-      console.log(`[Gemini] Tool: ${fc.name}(${JSON.stringify(fc.args)})`);
+      console.log(`[Gemini] Tool: ${fc.name}(${JSON.stringify(fc.args).slice(0, 200)})`);
       const result = await executeTool(fc.name!, (fc.args ?? {}) as Record<string, any>);
       console.log(`[Gemini] Result: ${result.slice(0, 200)}`);
       resultParts.push({

@@ -1,34 +1,60 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import type { Api } from "grammy";
 import { handleCallback, getPlayerState, pause, resume, skip, previous, shuffle, repeat } from "./spotify";
 import { pendingAuth } from "./state";
 
-// Bot API is set lazily to avoid circular dependency
-let botApi: {
-  sendMessage: (chatId: number, text: string, options?: any) => Promise<any>;
-} | null = null;
+// ── API authentication ──────────────────────────────────────────────────
 
-export function setBotApi(api: typeof botApi) {
+const API_SECRET = process.env.API_SECRET ?? crypto.randomUUID();
+
+// Bot API is set lazily to avoid circular dependency
+let botApi: Api | null = null;
+
+export function setBotApi(api: Api) {
   botApi = api;
 }
 
 const app = new Hono();
 
+// CORS for API endpoints
 app.use("/api/*", cors());
+
+// Auth middleware — require Bearer token for all API calls
+app.use("/api/*", async (c, next) => {
+  if (c.req.method === "OPTIONS") return next();
+  const auth = c.req.header("Authorization");
+  if (auth !== `Bearer ${API_SECRET}`) {
+    return c.json({ ok: false, error: "Unauthorized" }, 401);
+  }
+  await next();
+});
+
+// Global error handler
+app.onError((err, c) => {
+  console.error("Unhandled server error:", err);
+  return c.json({ ok: false, error: "Internal server error" }, 500);
+});
 
 // ── Spotify OAuth callback ──────────────────────────────────────────────
 
 app.get("/callback", async (c) => {
   const code = c.req.query("code");
   const state = c.req.query("state") ?? "";
+
   if (!code) return c.text("Missing code parameter", 400);
+
+  // Validate state is a valid UUID that we actually issued
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!UUID_RE.test(state)) return c.text("Invalid state parameter", 400);
+
+  const chatId = pendingAuth.get(state);
+  if (!chatId) return c.text("Unknown or expired auth session", 400);
+  pendingAuth.delete(state);
 
   try {
     await handleCallback(code);
-
-    const chatId = pendingAuth.get(state);
-    if (chatId && botApi) {
-      pendingAuth.delete(state);
+    if (botApi) {
       await botApi.sendMessage(
         chatId,
         "✅ Spotify connected! You're all set.\n\nNow pick how you'd like to use me 👇",
@@ -67,7 +93,10 @@ app.get("/callback", async (c) => {
 
 app.get("/app", async (c) => {
   const path = import.meta.dir + "/webapp.html";
-  const html = await Bun.file(path).text();
+  let html = await Bun.file(path).text();
+  // Inject API token so the webapp can authenticate requests
+  const tokenScript = `<script>window.__API_TOKEN__='${API_SECRET}';</script>`;
+  html = html.replace("</head>", `${tokenScript}\n</head>`);
   return c.html(html);
 });
 
@@ -79,35 +108,35 @@ app.get("/api/player/state", async (c) => {
 });
 
 app.post("/api/player/pause", async (c) => {
-  await pause();
-  return c.json({ ok: true });
+  const result = await pause();
+  return c.json({ ok: true, message: result });
 });
 
 app.post("/api/player/resume", async (c) => {
-  await resume();
-  return c.json({ ok: true });
+  const result = await resume();
+  return c.json({ ok: true, message: result });
 });
 
 app.post("/api/player/next", async (c) => {
-  await skip();
-  return c.json({ ok: true });
+  const result = await skip();
+  return c.json({ ok: true, message: result });
 });
 
 app.post("/api/player/prev", async (c) => {
-  await previous();
-  return c.json({ ok: true });
+  const result = await previous();
+  return c.json({ ok: true, message: result });
 });
 
 app.post("/api/player/shuffle", async (c) => {
   const on = c.req.query("on") === "true";
-  await shuffle(on);
-  return c.json({ ok: true, shuffle: on });
+  const result = await shuffle(on);
+  return c.json({ ok: true, shuffle: on, message: result });
 });
 
 app.post("/api/player/repeat", async (c) => {
   const mode = (c.req.query("mode") ?? "off") as "off" | "track" | "context";
-  await repeat(mode);
-  return c.json({ ok: true, repeat: mode });
+  const result = await repeat(mode);
+  return c.json({ ok: true, repeat: mode, message: result });
 });
 
 app.get("/", (c) => c.text("Bot is running"));

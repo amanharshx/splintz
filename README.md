@@ -7,6 +7,12 @@
 
 A Telegram bot that controls your Spotify. Say "play Shape of You" and it plays on your active Spotify device.
 
+<p align="center">
+  <img src=".github/screenshots/player.png" width="260" alt="Player" />
+  <img src=".github/screenshots/now-playing.png" width="260" alt="Now Playing" />
+  <img src=".github/screenshots/mode.png" width="260" alt="Mode Picker" />
+</p>
+
 ## Features
 
 - **Play music** — songs, artists, albums, soundtracks, playlists

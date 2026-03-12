@@ -7,6 +7,10 @@ const spotify = new SpotifyWebApi({
   redirectUri: `${process.env.BASE_URL}/callback`,
 });
 
+const TOKEN_REFRESH_BUFFER_SECS = 60;
+const TELEGRAM_MSG_LIMIT = 4096;
+const PLAYLIST_PAGE_SIZE = 10;
+
 const SCOPES = [
   "user-modify-playback-state",
   "user-read-playback-state",
@@ -54,11 +58,11 @@ async function loadTokens(): Promise<StoredTokens | null> {
       await saveTokens(data.body.access_token, tokens.refreshToken);
       scheduleRefresh(data.body.expires_in);
       console.log("Spotify: restored session from saved tokens");
-    } catch (err) {
+    } catch {
       console.log("Spotify: saved tokens expired, need to /login again");
     }
   }
-})();
+})().catch((err) => console.error("Failed to restore Spotify session:", err));
 
 // ── Auth ─────────────────────────────────────────────────────────────────
 
@@ -92,7 +96,7 @@ function scheduleRefresh(expiresIn: number) {
     } catch (err) {
       console.error("Failed to refresh Spotify token:", err);
     }
-  }, (expiresIn - 60) * 1000);
+  }, (expiresIn - TOKEN_REFRESH_BUFFER_SECS) * 1000);
 }
 
 export function isAuthenticated(): boolean {
@@ -168,8 +172,7 @@ export async function playTracks(uris: string[]): Promise<string> {
  * Get user's playlists.
  */
 export async function getMyPlaylists(page: number = 0): Promise<{ text: string; hasMore: boolean }> {
-  const PAGE_SIZE = 10;
-  const data = await spotify.getUserPlaylists({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
+  const data = await spotify.getUserPlaylists({ limit: PLAYLIST_PAGE_SIZE, offset: page * PLAYLIST_PAGE_SIZE });
   const playlists = data.body.items;
   const total = data.body.total;
 
@@ -181,7 +184,7 @@ export async function getMyPlaylists(page: number = 0): Promise<{ text: string; 
     return { text: "📋 No more playlists.", hasMore: false };
   }
 
-  const start = page * PAGE_SIZE;
+  const start = page * PLAYLIST_PAGE_SIZE;
   const lines = playlists.map((p, i) =>
     `${start + i + 1}. *${p.name}* (${p.tracks.total} tracks)`
   );
@@ -344,7 +347,8 @@ export async function getPlayerState(): Promise<PlayerState | null> {
       shuffle: data.body.shuffle_state,
       repeat: data.body.repeat_state as "off" | "track" | "context",
     };
-  } catch {
+  } catch (err) {
+    console.warn("Failed to get player state:", err);
     return null;
   }
 }
@@ -359,7 +363,9 @@ export async function skip(): Promise<string> {
         const t = data.body.item;
         return `⏭ *${t.name}*\n🎤 ${t.artists.map((a) => a.name).join(", ")}`;
       }
-    } catch {}
+    } catch (err) {
+      console.warn("Failed to get current track after skip:", err);
+    }
     return "⏭ Skipped!";
   } catch (err) {
     return friendlyError(err);
@@ -418,9 +424,8 @@ export async function getLyrics(): Promise<string> {
     const lyrics = json.plainLyrics;
     if (!lyrics) return `📝 No lyrics found for *${track}* by ${artist}`;
 
-    // Telegram message limit is 4096 chars
     const header = `📝 *${track}*\n🎤 ${artist}\n\n`;
-    const maxLyrics = 4096 - header.length - 10;
+    const maxLyrics = TELEGRAM_MSG_LIMIT - header.length - 10;
     const trimmed = lyrics.length > maxLyrics ? lyrics.slice(0, maxLyrics) + "…" : lyrics;
 
     return `${header}${trimmed}`;
