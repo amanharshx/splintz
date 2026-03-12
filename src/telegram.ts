@@ -34,6 +34,31 @@ import crypto from "crypto";
 const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN!);
 
 const MAX_MESSAGE_LENGTH = 1000;
+const rawOwnerId = process.env.OWNER_ID;
+if (rawOwnerId && !/^\d+$/.test(rawOwnerId)) {
+  throw new Error("OWNER_ID must be a numeric Telegram user ID");
+}
+const OWNER_ID = rawOwnerId ? Number(rawOwnerId) : null;
+
+// Gate all handlers to owner only (when OWNER_ID is set)
+if (OWNER_ID !== null) {
+  bot.use(async (ctx, next) => {
+    if (ctx.from?.id !== OWNER_ID) {
+      // Allow /start and /help (exact) so non-owners see a clear message
+      const text = (ctx.message as any)?.text ?? "";
+      if (/^\/(start|help)(\s|$)/.test(text)) {
+        return next();
+      }
+      // Answer callback queries properly to dismiss Telegram's spinner
+      if (ctx.callbackQuery) {
+        return ctx.answerCallbackQuery("🔒 This bot is private.");
+      }
+      await ctx.reply("🔒 This bot is private. Only the owner can use it.");
+      return;
+    }
+    return next();
+  });
+}
 
 // Per-user mode with 30-day TTL and 10k cap
 const userModes = new TTLMap<number, "ai" | "regular">({
@@ -53,6 +78,10 @@ bot.catch((err) => {
 const WEBAPP_URL = process.env.WEBAPP_URL;
 
 bot.command("start", (ctx) => {
+  if (OWNER_ID !== null && ctx.from?.id !== OWNER_ID) {
+    return ctx.reply("🔒 This bot is private and can only be used by its owner.");
+  }
+
   const aiNote = isAiEnabled
     ? "I'm powered by AI — just tell me what you want to hear in plain english! 💬"
     : "Here's what I can do:\n\n" +
@@ -100,9 +129,12 @@ const HELP_TEXT =
   "  /login — connect Spotify\n" +
   "  /help — show this message";
 
-bot.command("help", (ctx) =>
-  ctx.reply(HELP_TEXT, { parse_mode: "Markdown" })
-);
+bot.command("help", (ctx) => {
+  if (OWNER_ID !== null && ctx.from?.id !== OWNER_ID) {
+    return ctx.reply("🔒 This bot is private and can only be used by its owner.");
+  }
+  return ctx.reply(HELP_TEXT, { parse_mode: "Markdown" });
+});
 
 bot.command("login", (ctx) => {
   const state = crypto.randomUUID();
@@ -274,7 +306,7 @@ bot.callbackQuery("player:repeat", async (ctx) => {
 
 // Playlist pagination
 bot.callbackQuery(/^playlists:(\d+)$/, async (ctx) => {
-  const page = parseInt(ctx.match[1]!);
+  const page = parseInt(ctx.match[1]!, 10);
   const { text, hasMore } = await getMyPlaylists(page);
   const keyboard = hasMore ? new InlineKeyboard().text("More ↓", `playlists:${page + 1}`) : undefined;
   await ctx.editMessageText(text, { parse_mode: "Markdown", reply_markup: keyboard });
