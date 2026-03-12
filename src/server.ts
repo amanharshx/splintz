@@ -95,7 +95,8 @@ app.get("/app", async (c) => {
   const path = import.meta.dir + "/webapp.html";
   let html = await Bun.file(path).text();
   // Inject API token so the webapp can authenticate requests
-  const tokenScript = `<script>window.__API_TOKEN__='${API_SECRET}';</script>`;
+  const safeToken = JSON.stringify(API_SECRET).replace(/</g, "\\u003c");
+  const tokenScript = `<script>window.__API_TOKEN__=${safeToken};</script>`;
   html = html.replace("</head>", `${tokenScript}\n</head>`);
   return c.html(html);
 });
