@@ -5,10 +5,17 @@ import {
   searchTracks,
   playTracks,
   playArtist,
+  playAlbum,
   pause,
   resume,
   skip,
+  previous,
+  shuffle,
+  repeat,
   nowPlaying,
+  getQueue,
+  getLyrics,
+  recentlyPlayed,
 } from "./spotify";
 
 // ── Constants ─────────────────────────────────────────────────────────────
@@ -46,9 +53,11 @@ Your personality:
 
 What you can do:
 - Play specific songs, artists, genres, moods, or eras
+- Play albums and movie soundtracks
 - Search for tracks with Spotify query filters (artist:, year:, genre:)
 - Queue up multiple tracks so "next" works
-- Pause, resume, skip, check what's playing
+- Pause, resume, skip, go back, shuffle, repeat/loop
+- Show queue, lyrics, now playing, recently played
 - Have a conversation about music — recommend stuff, ask what they're in the mood for
 
 Important rules:
@@ -73,14 +82,28 @@ async function executeTool(
         return await playTracks(input.uris);
       case "play_artist":
         return await playArtist(input.artist);
+      case "play_album":
+        return await playAlbum(input.query);
       case "pause":
         return await pause();
       case "resume":
         return await resume();
       case "skip":
         return await skip();
+      case "previous":
+        return await previous();
+      case "shuffle":
+        return await shuffle(input.on);
+      case "repeat":
+        return await repeat(input.mode);
       case "now_playing":
         return await nowPlaying();
+      case "queue":
+        return await getQueue();
+      case "lyrics":
+        return await getLyrics();
+      case "recently_played":
+        return await recentlyPlayed();
       default:
         return `Unknown tool: ${name}`;
     }
@@ -172,6 +195,66 @@ const anthropicTools: Anthropic.Tool[] = [
   {
     name: "now_playing",
     description: "Get info about the currently playing track.",
+    input_schema: { type: "object" as const, properties: {} },
+  },
+  {
+    name: "play_album",
+    description: "Play an album or movie soundtrack by name.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        query: {
+          type: "string",
+          description: "Album or soundtrack name to search and play",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "previous",
+    description: "Go back to the previous track.",
+    input_schema: { type: "object" as const, properties: {} },
+  },
+  {
+    name: "shuffle",
+    description: "Toggle shuffle mode on or off.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        on: { type: "boolean", description: "true to enable, false to disable" },
+      },
+      required: ["on"],
+    },
+  },
+  {
+    name: "repeat",
+    description: "Set repeat mode: off, track (loop one song), or context (loop all).",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        mode: {
+          type: "string",
+          enum: ["off", "track", "context"],
+          description: "Repeat mode",
+        },
+      },
+      required: ["mode"],
+    },
+  },
+  {
+    name: "queue",
+    description: "Show the upcoming tracks in the queue.",
+    input_schema: { type: "object" as const, properties: {} },
+  },
+  {
+    name: "lyrics",
+    description: "Get lyrics for the currently playing song.",
+    input_schema: { type: "object" as const, properties: {} },
+  },
+  {
+    name: "recently_played",
+    description: "Show the last 10 recently played tracks.",
     input_schema: { type: "object" as const, properties: {} },
   },
 ];
@@ -324,6 +407,66 @@ function getGeminiTools(): FunctionDeclaration[] {
     {
       name: "now_playing",
       description: "Get info about the currently playing track.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "play_album",
+      description: "Play an album or movie soundtrack by name.",
+      parameters: {
+        type: "OBJECT" as any,
+        properties: {
+          query: {
+            type: "STRING" as any,
+            description: "Album or soundtrack name to search and play",
+          },
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "previous",
+      description: "Go back to the previous track.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "shuffle",
+      description: "Toggle shuffle mode on or off.",
+      parameters: {
+        type: "OBJECT" as any,
+        properties: {
+          on: { type: "BOOLEAN" as any, description: "true to enable, false to disable" },
+        },
+        required: ["on"],
+      },
+    },
+    {
+      name: "repeat",
+      description: "Set repeat mode: off, track (loop one song), or context (loop all).",
+      parameters: {
+        type: "OBJECT" as any,
+        properties: {
+          mode: {
+            type: "STRING" as any,
+            enum: ["off", "track", "context"],
+            description: "Repeat mode",
+          },
+        },
+        required: ["mode"],
+      },
+    },
+    {
+      name: "queue",
+      description: "Show the upcoming tracks in the queue.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "lyrics",
+      description: "Get lyrics for the currently playing song.",
+      parameters: { type: "OBJECT" as any, properties: {} },
+    },
+    {
+      name: "recently_played",
+      description: "Show the last 10 recently played tracks.",
       parameters: { type: "OBJECT" as any, properties: {} },
     },
   ];
