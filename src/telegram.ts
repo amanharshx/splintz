@@ -320,18 +320,6 @@ if (WEBAPP_URL) {
   }).catch((err) => console.warn("Failed to set menu button:", err));
 }
 
-// ── Per-user queue tracking ─────────────────────────────────────────────
-
-interface QueueState {
-  tracks: { name: string; artist: string; uri: string }[];
-  currentIndex: number;
-}
-
-const userQueues = new TTLMap<number, QueueState>({
-  maxSize: 5_000,
-  ttlMs: 24 * 60 * 60 * 1000, // 24h
-});
-
 // ── AI mode ─────────────────────────────────────────────────────────────
 
 async function handleAiMode(
@@ -434,10 +422,6 @@ async function handleRegularMode(
   }
 
   if (lower === "skip" || lower === "next" || lower === "skip this") {
-    const queue = userQueues.get(userId);
-    if (queue && queue.currentIndex < queue.tracks.length - 1) {
-      queue.currentIndex++;
-    }
     return void (await ctx.reply(await skip(), { parse_mode: "Markdown" }));
   }
 
@@ -703,15 +687,6 @@ async function handleRegularMode(
   const uris = topTracks.map((t) => t.uri);
 
   console.log(`Playing "${query.slice(0, 80)}" — queuing ${uris.length} tracks`);
-
-  userQueues.set(userId, {
-    tracks: topTracks.map((t) => ({
-      name: t.name,
-      artist: t.artist,
-      uri: t.uri,
-    })),
-    currentIndex: 0,
-  });
 
   const result = await playTracks(uris);
   if (result.includes("No Spotify device")) {
