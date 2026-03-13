@@ -136,6 +136,10 @@ Users can switch between Smart and Default mode anytime with `/mode`.
 - [spotify-web-api-node](https://github.com/thelinmichael/spotify-web-api-node) — Spotify API
 - [Google GenAI](https://ai.google.dev) / [Anthropic](https://anthropic.com) — optional AI
 
+## Acknowledgements
+
+This project was built with the help of AI agents.
+
 ## License
 
 MIT
