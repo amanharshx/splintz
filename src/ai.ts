@@ -69,6 +69,120 @@ Important rules:
 - If the user's request is vague ("play something"), ask a quick question about mood/genre
 - Keep responses SHORT — 1-2 lines max. This is chat, not email.`;
 
+// ── Tool definitions (provider-agnostic) ────────────────────────────────
+
+interface ToolParam {
+  type: "string" | "number" | "boolean" | "array";
+  description: string;
+  items?: { type: string };
+  enum?: string[];
+}
+
+interface ToolDef {
+  name: string;
+  description: string;
+  params?: Record<string, ToolParam>;
+  required?: string[];
+}
+
+const TOOLS: ToolDef[] = [
+  {
+    name: "search_tracks",
+    description: "Search Spotify for tracks. Supports Spotify search syntax: artist:name, year:2016, genre:pop. Returns track info with URIs for playback. Always search before playing.",
+    params: {
+      query: { type: "string", description: "Spotify search query. Examples: 'artist:justin bieber year:2016', 'sad songs genre:pop', 'bohemian rhapsody'" },
+      limit: { type: "number", description: "Number of results (default 10, max 20)" },
+    },
+    required: ["query"],
+  },
+  {
+    name: "play_tracks",
+    description: "Play a list of tracks by their Spotify URIs. First track plays immediately, rest are queued. Always pass multiple tracks so the user can skip.",
+    params: {
+      uris: { type: "array", items: { type: "string" }, description: "Array of Spotify track URIs (e.g. spotify:track:xxx)" },
+    },
+    required: ["uris"],
+  },
+  {
+    name: "play_artist",
+    description: "Shuffle an artist's full catalog. Use this when the user wants to listen to an artist generally, not a specific song.",
+    params: {
+      artist: { type: "string", description: "Artist name to search and play" },
+    },
+    required: ["artist"],
+  },
+  {
+    name: "play_album",
+    description: "Play an album or movie soundtrack by name.",
+    params: {
+      query: { type: "string", description: "Album or soundtrack name to search and play" },
+    },
+    required: ["query"],
+  },
+  { name: "pause", description: "Pause the current playback." },
+  { name: "resume", description: "Resume playback." },
+  { name: "skip", description: "Skip to the next track." },
+  { name: "previous", description: "Go back to the previous track." },
+  {
+    name: "shuffle",
+    description: "Toggle shuffle mode on or off.",
+    params: {
+      on: { type: "boolean", description: "true to enable, false to disable" },
+    },
+    required: ["on"],
+  },
+  {
+    name: "repeat",
+    description: "Set repeat mode: off, track (loop one song), or context (loop all).",
+    params: {
+      mode: { type: "string", enum: ["off", "track", "context"], description: "Repeat mode" },
+    },
+    required: ["mode"],
+  },
+  { name: "now_playing", description: "Get info about the currently playing track." },
+  { name: "queue", description: "Show the upcoming tracks in the queue." },
+  { name: "lyrics", description: "Get lyrics for the currently playing song." },
+  { name: "recently_played", description: "Show the last 10 recently played tracks." },
+];
+
+// ── Provider schema transformers ────────────────────────────────────────
+
+function toAnthropicTools(): Anthropic.Tool[] {
+  return TOOLS.map((t) => {
+    const properties: Record<string, any> = {};
+    for (const [key, p] of Object.entries(t.params ?? {})) {
+      const prop: any = { type: p.type, description: p.description };
+      if (p.items) prop.items = p.items;
+      if (p.enum) prop.enum = p.enum;
+      properties[key] = prop;
+    }
+    return {
+      name: t.name,
+      description: t.description,
+      input_schema: { type: "object" as const, properties, required: t.required },
+    };
+  });
+}
+
+const TYPE_MAP: Record<string, string> = { string: "STRING", number: "NUMBER", boolean: "BOOLEAN", array: "ARRAY" };
+
+function toGeminiTools(): FunctionDeclaration[] {
+  return TOOLS.map((t) => {
+    const properties: Record<string, any> = {};
+    for (const [key, p] of Object.entries(t.params ?? {})) {
+      const prop: any = { type: TYPE_MAP[p.type] ?? p.type, description: p.description };
+      if (p.items) prop.items = { type: TYPE_MAP[p.items.type] ?? p.items.type };
+      if (p.enum) prop.enum = p.enum;
+      properties[key] = prop;
+    }
+    return {
+      name: t.name,
+      description: t.description,
+      parameters: { type: "OBJECT" as any, properties, required: t.required },
+    };
+  });
+}
+
 async function executeTool(
   name: string,
   input: Record<string, any>
@@ -125,139 +239,7 @@ async function getAnthropicClient(): Promise<Anthropic> {
   return anthropicClient;
 }
 
-const anthropicTools: Anthropic.Tool[] = [
-  {
-    name: "search_tracks",
-    description:
-      "Search Spotify for tracks. Supports Spotify search syntax: artist:name, year:2016, genre:pop. Returns track info with URIs for playback. Always search before playing.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        query: {
-          type: "string",
-          description:
-            "Spotify search query. Examples: 'artist:justin bieber year:2016', 'sad songs genre:pop', 'bohemian rhapsody'",
-        },
-        limit: {
-          type: "number",
-          description: "Number of results (default 10, max 20)",
-        },
-      },
-      required: ["query"],
-    },
-  },
-  {
-    name: "play_tracks",
-    description:
-      "Play a list of tracks by their Spotify URIs. First track plays immediately, rest are queued. Always pass multiple tracks so the user can skip.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        uris: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of Spotify track URIs (e.g. spotify:track:xxx)",
-        },
-      },
-      required: ["uris"],
-    },
-  },
-  {
-    name: "play_artist",
-    description:
-      "Shuffle an artist's full catalog. Use this when the user wants to listen to an artist generally, not a specific song.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        artist: {
-          type: "string",
-          description: "Artist name to search and play",
-        },
-      },
-      required: ["artist"],
-    },
-  },
-  {
-    name: "pause",
-    description: "Pause the current playback.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "resume",
-    description: "Resume playback.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "skip",
-    description: "Skip to the next track.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "now_playing",
-    description: "Get info about the currently playing track.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "play_album",
-    description: "Play an album or movie soundtrack by name.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        query: {
-          type: "string",
-          description: "Album or soundtrack name to search and play",
-        },
-      },
-      required: ["query"],
-    },
-  },
-  {
-    name: "previous",
-    description: "Go back to the previous track.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "shuffle",
-    description: "Toggle shuffle mode on or off.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        on: { type: "boolean", description: "true to enable, false to disable" },
-      },
-      required: ["on"],
-    },
-  },
-  {
-    name: "repeat",
-    description: "Set repeat mode: off, track (loop one song), or context (loop all).",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        mode: {
-          type: "string",
-          enum: ["off", "track", "context"],
-          description: "Repeat mode",
-        },
-      },
-      required: ["mode"],
-    },
-  },
-  {
-    name: "queue",
-    description: "Show the upcoming tracks in the queue.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "lyrics",
-    description: "Get lyrics for the currently playing song.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "recently_played",
-    description: "Show the last 10 recently played tracks.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-];
+const anthropicTools = toAnthropicTools();
 
 const anthropicConversations = new TTLMap<number, Anthropic.MessageParam[]>({
   maxSize: MAX_CONVERSATIONS,
@@ -336,141 +318,7 @@ async function getGeminiClient(): Promise<GoogleGenAI> {
   return geminiClient;
 }
 
-function getGeminiTools(): FunctionDeclaration[] {
-  return [
-    {
-      name: "search_tracks",
-      description:
-        "Search Spotify for tracks. Supports Spotify search syntax: artist:name, year:2016, genre:pop. Returns track info with URIs for playback. Always search before playing.",
-      parameters: {
-        type: "OBJECT" as any,
-        properties: {
-          query: {
-            type: "STRING" as any,
-            description:
-              "Spotify search query. Examples: 'artist:justin bieber year:2016', 'sad songs genre:pop', 'bohemian rhapsody'",
-          },
-          limit: {
-            type: "NUMBER" as any,
-            description: "Number of results (default 10, max 20)",
-          },
-        },
-        required: ["query"],
-      },
-    },
-    {
-      name: "play_tracks",
-      description:
-        "Play a list of tracks by their Spotify URIs. First track plays immediately, rest are queued. Always pass multiple tracks so the user can skip.",
-      parameters: {
-        type: "OBJECT" as any,
-        properties: {
-          uris: {
-            type: "ARRAY" as any,
-            items: { type: "STRING" as any },
-            description: "Array of Spotify track URIs (e.g. spotify:track:xxx)",
-          },
-        },
-        required: ["uris"],
-      },
-    },
-    {
-      name: "play_artist",
-      description:
-        "Shuffle an artist's full catalog. Use this when the user wants to listen to an artist generally, not a specific song.",
-      parameters: {
-        type: "OBJECT" as any,
-        properties: {
-          artist: {
-            type: "STRING" as any,
-            description: "Artist name to search and play",
-          },
-        },
-        required: ["artist"],
-      },
-    },
-    {
-      name: "pause",
-      description: "Pause the current playback.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "resume",
-      description: "Resume playback.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "skip",
-      description: "Skip to the next track.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "now_playing",
-      description: "Get info about the currently playing track.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "play_album",
-      description: "Play an album or movie soundtrack by name.",
-      parameters: {
-        type: "OBJECT" as any,
-        properties: {
-          query: {
-            type: "STRING" as any,
-            description: "Album or soundtrack name to search and play",
-          },
-        },
-        required: ["query"],
-      },
-    },
-    {
-      name: "previous",
-      description: "Go back to the previous track.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "shuffle",
-      description: "Toggle shuffle mode on or off.",
-      parameters: {
-        type: "OBJECT" as any,
-        properties: {
-          on: { type: "BOOLEAN" as any, description: "true to enable, false to disable" },
-        },
-        required: ["on"],
-      },
-    },
-    {
-      name: "repeat",
-      description: "Set repeat mode: off, track (loop one song), or context (loop all).",
-      parameters: {
-        type: "OBJECT" as any,
-        properties: {
-          mode: {
-            type: "STRING" as any,
-            enum: ["off", "track", "context"],
-            description: "Repeat mode",
-          },
-        },
-        required: ["mode"],
-      },
-    },
-    {
-      name: "queue",
-      description: "Show the upcoming tracks in the queue.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "lyrics",
-      description: "Get lyrics for the currently playing song.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-    {
-      name: "recently_played",
-      description: "Show the last 10 recently played tracks.",
-      parameters: { type: "OBJECT" as any, properties: {} },
-    },
-  ];
-}
+const geminiTools = toGeminiTools();
 
 const geminiConversations = new TTLMap<number, Content[]>({
   maxSize: MAX_CONVERSATIONS,
@@ -503,7 +351,7 @@ async function chatGemini(userId: number, message: string): Promise<string> {
       contents,
       config: {
         systemInstruction: SYSTEM_PROMPT,
-        tools: [{ functionDeclarations: getGeminiTools() }],
+        tools: [{ functionDeclarations: geminiTools }],
       },
     });
 
