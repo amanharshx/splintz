@@ -17,7 +17,7 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.78.0",
+    "@anthropic-ai/sdk": "^0.97.1",
     "@google/genai": "^1.44.0",
     "grammy": "^1.41.1",
     "hono": "^4.12.6",
